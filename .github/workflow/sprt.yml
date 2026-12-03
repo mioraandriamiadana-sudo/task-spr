@@ -1,0 +1,263 @@
+name: SPRT
+
+# Compare two versions of the engine (base vs new) with fastchess, spread over parallel jobs,
+# then merge the PGNs and print Elo + SPRT status in the run summary.
+# Start it from the Actions tab: "SPRT" -> "Run workflow".
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: "Base engine: branch, tag or commit SHA"
+        required: true
+        default: "main"
+      new_ref:
+        description: "New engine: branch, tag or SHA (empty = the ref this workflow is started on)"
+        required: false
+        default: ""
+      source:
+        description: "Engine source file, relative to the repository root"
+        required: true
+        default: "JORO.cpp"
+      tc:
+        description: "Time control per side, fastchess syntax (seconds+increment)"
+        required: true
+        default: "5+0.05"
+      jobs:
+        description: "Number of parallel jobs (1-40; GitHub Free runs about 20 at the same time)"
+        required: true
+        default: "8"
+      rounds:
+        description: "Rounds per job (each round = 2 games with colours reversed)"
+        required: true
+        default: "50"
+      parallel_games:
+        description: "Games played at the same time inside one job (runner has 4 vCPU on public repos)"
+        required: true
+        default: "2"
+      hash:
+        description: "Hash size in MB for each engine"
+        required: true
+        default: "16"
+      elo0:
+        description: "SPRT H0 (Elo)"
+        required: true
+        default: "0"
+      elo1:
+        description: "SPRT H1 (Elo)"
+        required: true
+        default: "5"
+      cxxflags:
+        description: "Compiler flags for both engines (no -march=native: runners differ)"
+        required: true
+        default: "-O3 -DNDEBUG -pthread"
+
+permissions:
+  contents: read
+
+env:
+  # Branch or tag of fastchess to build. Pin a tag once you have a run that works.
+  FASTCHESS_REF: master
+  # Optional archive in the repository root holding openings.epd and tools/*.py.
+  # If it exists it is unpacked after checkout (its files overwrite loose copies); loose files work too.
+  KIT: sprt-kit.tgz
+
+jobs:
+  build:
+    name: Build engines + fastchess
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      shards: ${{ steps.plan.outputs.shards }}
+      base_sha: ${{ steps.refs.outputs.base_sha }}
+      new_sha: ${{ steps.refs.outputs.new_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate inputs and plan shards
+        id: plan
+        env:
+          JOBS: ${{ inputs.jobs }}
+          ROUNDS: ${{ inputs.rounds }}
+          PAR: ${{ inputs.parallel_games }}
+          HASH: ${{ inputs.hash }}
+          TC: ${{ inputs.tc }}
+          ELO0: ${{ inputs.elo0 }}
+          ELO1: ${{ inputs.elo1 }}
+          SOURCE: ${{ inputs.source }}
+          CXXFLAGS_IN: ${{ inputs.cxxflags }}
+        run: |
+          set -euo pipefail
+          int_in_range() { [[ "$1" =~ ^[0-9]+$ ]] && (( $1 >= $2 && $1 <= $3 )); }
+          int_in_range "$JOBS"   1 40   || { echo "::error::jobs must be 1..40"; exit 1; }
+          int_in_range "$ROUNDS" 1 1000 || { echo "::error::rounds must be 1..1000"; exit 1; }
+          int_in_range "$PAR"    1 4    || { echo "::error::parallel_games must be 1..4"; exit 1; }
+          int_in_range "$HASH"   1 4096 || { echo "::error::hash must be 1..4096"; exit 1; }
+          [[ "$TC" =~ ^[0-9]+(\.[0-9]+)?(\+[0-9]+(\.[0-9]+)?)?$ ]] || { echo "::error::bad tc (expected e.g. 5+0.05)"; exit 1; }
+          [[ "$ELO0" =~ ^-?[0-9]+(\.[0-9]+)?$ && "$ELO1" =~ ^-?[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::elo0/elo1 must be numbers"; exit 1; }
+          [[ "$SOURCE" =~ ^[A-Za-z0-9_./-]+$ && "$SOURCE" != *..* ]] || { echo "::error::bad source path"; exit 1; }
+          [[ "$CXXFLAGS_IN" =~ ^[-A-Za-z0-9_=\ ]+$ ]] || { echo "::error::bad cxxflags"; exit 1; }
+          shards=$(python3 -c 'import json,sys; print(json.dumps(list(range(1, int(sys.argv[1]) + 1))))' "$JOBS")
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve refs
+        id: refs
+        env:
+          BASE_REF: ${{ inputs.base_ref }}
+          NEW_REF: ${{ inputs.new_ref || github.sha }}
+        run: |
+          set -euo pipefail
+          resolve() {
+            [[ "$1" =~ ^[A-Za-z0-9._/@^~-]+$ ]] || { echo "::error::bad ref: $1" >&2; return 1; }
+            git rev-parse --verify --quiet "$1^{commit}" ||
+            git rev-parse --verify --quiet "origin/$1^{commit}" ||
+            { echo "::error::cannot resolve ref: $1" >&2; return 1; }
+          }
+          # assign first: a failure inside "$(...)" in the middle of an echo would not stop the script
+          base_sha=$(resolve "$BASE_REF")
+          new_sha=$(resolve "$NEW_REF")
+          echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
+          echo "new_sha=$new_sha"   >> "$GITHUB_OUTPUT"
+
+      - name: Build base and new engines
+        env:
+          SOURCE: ${{ inputs.source }}
+          CXXFLAGS_IN: ${{ inputs.cxxflags }}
+          BASE_SHA: ${{ steps.refs.outputs.base_sha }}
+          NEW_SHA: ${{ steps.refs.outputs.new_sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          for which in base new; do
+            sha_var="${which^^}_SHA"
+            git show "${!sha_var}:$SOURCE" > "$which.cpp"
+            # CXXFLAGS_IN is validated above; word splitting is intended.
+            g++ -std=c++17 $CXXFLAGS_IN -o "out/$which" "$which.cpp"
+          done
+          # Smoke tests: both must speak UCI; the new engine must also pass perft (start position, depth 5).
+          for which in base new; do
+            echo uci | timeout 10 "out/$which" | grep -q uciok || { echo "::error::$which does not answer 'uci'"; exit 1; }
+          done
+          printf 'position startpos\ngo perft 5\n' | timeout 120 out/new | grep -q 4865609 \
+            || { echo "::error::new engine fails perft(5) = 4865609"; exit 1; }
+          printf 'position startpos\ngo perft 5\n' | timeout 120 out/base | grep -q 4865609 \
+            || echo "::warning::base engine did not confirm perft(5) (older version without perft?)"
+
+      - name: Build fastchess
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch "$FASTCHESS_REF" https://github.com/Disservin/fastchess.git fastchess-src
+          make -C fastchess-src -j"$(nproc)"
+          bin=$(find fastchess-src -maxdepth 2 -type f -name fastchess -perm -u+x | head -n 1)
+          [ -n "$bin" ] || { echo "::error::fastchess binary not found after build"; exit 1; }
+          cp "$bin" out/fastchess
+          ./out/fastchess --version || true
+
+      - name: Unpack kit and take the opening book
+        run: |
+          set -euo pipefail
+          if [ -f "$KIT" ]; then tar -xzf "$KIT" --no-same-owner; echo "unpacked $KIT"; fi
+          test -s openings.epd || { echo "::error::openings.epd not found (put it in the repo root or inside $KIT)"; exit 1; }
+          cp openings.epd out/openings.epd
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin
+          path: out
+          retention-days: 3
+
+  sprt:
+    name: Games (shard ${{ matrix.shard }})
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 340          # hard limit for one job is 6 h
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.build.outputs.shards) }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin
+          path: bin
+
+      - name: Play games
+        env:
+          TC: ${{ inputs.tc }}
+          ROUNDS: ${{ inputs.rounds }}
+          PAR: ${{ inputs.parallel_games }}
+          HASH: ${{ inputs.hash }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          chmod +x bin/new bin/base bin/fastchess     # artifacts lose the executable bit
+          cd bin
+          ./fastchess \
+            -engine cmd=./new name=new \
+            -engine cmd=./base name=base \
+            -each proto=uci tc="$TC" option.Hash="$HASH" \
+            -openings file=openings.epd format=epd order=random \
+            -srand $((1000 + SHARD)) \
+            -repeat -games 2 -rounds "$ROUNDS" \
+            -concurrency "$PAR" \
+            -resign movecount=3 score=600 \
+            -draw movenumber=34 movecount=8 score=20 \
+            -recover \
+            -ratinginterval 10 -report penta=true \
+            -pgnout file=games.pgn notation=san \
+            | tee results.txt
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: shard-${{ matrix.shard }}
+          path: |
+            bin/games.pgn
+            bin/results.txt
+          retention-days: 14
+
+  report:
+    name: Merge results
+    needs: [build, sprt]
+    if: ${{ !cancelled() }}      # still report when some shards failed
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unpack kit
+        run: |
+          set -euo pipefail
+          if [ -f "$KIT" ]; then tar -xzf "$KIT" --no-same-owner; echo "unpacked $KIT"; fi
+          test -f tools/aggregate.py || { echo "::error::tools/aggregate.py not found (put it in the repo or inside $KIT)"; exit 1; }
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          path: shards
+
+      - name: Elo and SPRT
+        env:
+          ELO0: ${{ inputs.elo0 }}
+          ELO1: ${{ inputs.elo1 }}
+          TC: ${{ inputs.tc }}
+          BASE_SHA: ${{ needs.build.outputs.base_sha }}
+          NEW_SHA: ${{ needs.build.outputs.new_sha }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(shards/*/games.pgn)
+          (( ${#files[@]} > 0 )) || { echo "::error::no PGN files were produced"; exit 1; }
+          cat "${files[@]}" > all-games.pgn
+          {
+            echo "Base \`${BASE_SHA:0:10}\` vs new \`${NEW_SHA:0:10}\` at TC \`$TC\` -- ${#files[@]} shard(s)"
+            echo
+            python3 tools/aggregate.py --elo0 "$ELO0" --elo1 "$ELO1" --new new --base base "${files[@]}"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: all-games
+          path: all-games.pgn
+          retention-days: 30
