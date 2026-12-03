@@ -1,24 +1,21 @@
 name: SPRT
 
-# Compare two versions of the engine (base vs new) with fastchess, spread over parallel jobs,
-# then merge the PGNs and print Elo + SPRT status in the run summary.
+# Compare two engine source files of the same commit (base vs new) with fastchess, spread over
+# parallel jobs, then merge the PGNs and print Elo + SPRT status in the run summary.
+# No branches or tags needed: put both .cpp files in the repository and name them below.
 # Start it from the Actions tab: "SPRT" -> "Run workflow".
 
 on:
   workflow_dispatch:
     inputs:
-      base_ref:
-        description: "Base engine: branch, tag or commit SHA"
+      base_engine:
+        description: "Base engine: source file name in the repo root (with or without .cpp)"
         required: true
-        default: "main"
-      new_ref:
-        description: "New engine: branch, tag or SHA (empty = the ref this workflow is started on)"
-        required: false
-        default: ""
-      source:
-        description: "Engine source file, relative to the repository root"
+        default: "JORO"
+      new_engine:
+        description: "New engine: source file name in the repo root (with or without .cpp)"
         required: true
-        default: "JORO.cpp"
+        default: "JORO_conthist"
       tc:
         description: "Time control per side, fastchess syntax (seconds+increment)"
         required: true
@@ -69,12 +66,10 @@ jobs:
     timeout-minutes: 30
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
-      base_sha: ${{ steps.refs.outputs.base_sha }}
-      new_sha: ${{ steps.refs.outputs.new_sha }}
+      base_file: ${{ steps.plan.outputs.base_file }}
+      new_file: ${{ steps.plan.outputs.new_file }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Validate inputs and plan shards
         id: plan
@@ -86,7 +81,8 @@ jobs:
           TC: ${{ inputs.tc }}
           ELO0: ${{ inputs.elo0 }}
           ELO1: ${{ inputs.elo1 }}
-          SOURCE: ${{ inputs.source }}
+          BASE_ENGINE: ${{ inputs.base_engine }}
+          NEW_ENGINE: ${{ inputs.new_engine }}
           CXXFLAGS_IN: ${{ inputs.cxxflags }}
         run: |
           set -euo pipefail
@@ -97,45 +93,35 @@ jobs:
           int_in_range "$HASH"   1 4096 || { echo "::error::hash must be 1..4096"; exit 1; }
           [[ "$TC" =~ ^[0-9]+(\.[0-9]+)?(\+[0-9]+(\.[0-9]+)?)?$ ]] || { echo "::error::bad tc (expected e.g. 5+0.05)"; exit 1; }
           [[ "$ELO0" =~ ^-?[0-9]+(\.[0-9]+)?$ && "$ELO1" =~ ^-?[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::elo0/elo1 must be numbers"; exit 1; }
-          [[ "$SOURCE" =~ ^[A-Za-z0-9_./-]+$ && "$SOURCE" != *..* ]] || { echo "::error::bad source path"; exit 1; }
           [[ "$CXXFLAGS_IN" =~ ^[-A-Za-z0-9_=\ ]+$ ]] || { echo "::error::bad cxxflags"; exit 1; }
-          shards=$(python3 -c 'import json,sys; print(json.dumps(list(range(1, int(sys.argv[1]) + 1))))' "$JOBS")
-          echo "shards=$shards" >> "$GITHUB_OUTPUT"
-
-      - name: Resolve refs
-        id: refs
-        env:
-          BASE_REF: ${{ inputs.base_ref }}
-          NEW_REF: ${{ inputs.new_ref || github.sha }}
-        run: |
-          set -euo pipefail
-          resolve() {
-            [[ "$1" =~ ^[A-Za-z0-9._/@^~-]+$ ]] || { echo "::error::bad ref: $1" >&2; return 1; }
-            git rev-parse --verify --quiet "$1^{commit}" ||
-            git rev-parse --verify --quiet "origin/$1^{commit}" ||
-            { echo "::error::cannot resolve ref: $1" >&2; return 1; }
+          # Engine files: plain names in the repo root, ".cpp" is added when missing.
+          engine_file() {
+            local f="$1"
+            [[ "$f" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ && "$f" != *..* ]] || { echo "::error::bad engine file name: $f" >&2; return 1; }
+            [[ "$f" == *.cpp ]] || f="$f.cpp"
+            [ -f "$f" ] || { echo "::error::file not found in the repository root: $f" >&2; return 1; }
+            echo "$f"
           }
-          # assign first: a failure inside "$(...)" in the middle of an echo would not stop the script
-          base_sha=$(resolve "$BASE_REF")
-          new_sha=$(resolve "$NEW_REF")
-          echo "base_sha=$base_sha" >> "$GITHUB_OUTPUT"
-          echo "new_sha=$new_sha"   >> "$GITHUB_OUTPUT"
+          base_file=$(engine_file "$BASE_ENGINE")
+          new_file=$(engine_file "$NEW_ENGINE")
+          shards=$(python3 -c 'import json,sys; print(json.dumps(list(range(1, int(sys.argv[1]) + 1))))' "$JOBS")
+          {
+            echo "shards=$shards"
+            echo "base_file=$base_file"
+            echo "new_file=$new_file"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Build base and new engines
         env:
-          SOURCE: ${{ inputs.source }}
           CXXFLAGS_IN: ${{ inputs.cxxflags }}
-          BASE_SHA: ${{ steps.refs.outputs.base_sha }}
-          NEW_SHA: ${{ steps.refs.outputs.new_sha }}
+          BASE_FILE: ${{ steps.plan.outputs.base_file }}
+          NEW_FILE: ${{ steps.plan.outputs.new_file }}
         run: |
           set -euo pipefail
           mkdir -p out
-          for which in base new; do
-            sha_var="${which^^}_SHA"
-            git show "${!sha_var}:$SOURCE" > "$which.cpp"
-            # CXXFLAGS_IN is validated above; word splitting is intended.
-            g++ -std=c++17 $CXXFLAGS_IN -o "out/$which" "$which.cpp"
-          done
+          # CXXFLAGS_IN is validated above; word splitting is intended.
+          g++ -std=c++17 $CXXFLAGS_IN -o out/base "$BASE_FILE"
+          g++ -std=c++17 $CXXFLAGS_IN -o out/new  "$NEW_FILE"
           # Smoke tests: both must speak UCI; the new engine must also pass perft (start position, depth 5).
           for which in base new; do
             echo uci | timeout 10 "out/$which" | grep -q uciok || { echo "::error::$which does not answer 'uci'"; exit 1; }
@@ -242,8 +228,9 @@ jobs:
           ELO0: ${{ inputs.elo0 }}
           ELO1: ${{ inputs.elo1 }}
           TC: ${{ inputs.tc }}
-          BASE_SHA: ${{ needs.build.outputs.base_sha }}
-          NEW_SHA: ${{ needs.build.outputs.new_sha }}
+          BASE_FILE: ${{ needs.build.outputs.base_file }}
+          NEW_FILE: ${{ needs.build.outputs.new_file }}
+          COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -251,7 +238,7 @@ jobs:
           (( ${#files[@]} > 0 )) || { echo "::error::no PGN files were produced"; exit 1; }
           cat "${files[@]}" > all-games.pgn
           {
-            echo "Base \`${BASE_SHA:0:10}\` vs new \`${NEW_SHA:0:10}\` at TC \`$TC\` -- ${#files[@]} shard(s)"
+            echo "Base \`$BASE_FILE\` vs new \`$NEW_FILE\` (commit \`${COMMIT:0:10}\`) at TC \`$TC\` -- ${#files[@]} shard(s)"
             echo
             python3 tools/aggregate.py --elo0 "$ELO0" --elo1 "$ELO1" --new new --base base "${files[@]}"
           } | tee -a "$GITHUB_STEP_SUMMARY"
