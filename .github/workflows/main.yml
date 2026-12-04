@@ -29,9 +29,17 @@ on:
         required: true
         default: "50"
       parallel_games:
-        description: "Games played at the same time inside one job (runner has 4 vCPU on public repos)"
+        description: "Games played at the same time inside one job (runner has 4 vCPU on public repos). Keep parallel_games * (base_threads + new_threads) <= 4"
         required: true
         default: "2"
+      base_threads:
+        description: "UCI Threads for the base engine (1 = option not sent)"
+        required: true
+        default: "1"
+      new_threads:
+        description: "UCI Threads for the new engine (1 = option not sent)"
+        required: true
+        default: "1"
       hash:
         description: "Hash size in MB for each engine"
         required: true
@@ -77,6 +85,8 @@ jobs:
           JOBS: ${{ inputs.jobs }}
           ROUNDS: ${{ inputs.rounds }}
           PAR: ${{ inputs.parallel_games }}
+          BASE_THREADS: ${{ inputs.base_threads }}
+          NEW_THREADS: ${{ inputs.new_threads }}
           HASH: ${{ inputs.hash }}
           TC: ${{ inputs.tc }}
           ELO0: ${{ inputs.elo0 }}
@@ -91,6 +101,11 @@ jobs:
           int_in_range "$ROUNDS" 1 1000 || { echo "::error::rounds must be 1..1000"; exit 1; }
           int_in_range "$PAR"    1 4    || { echo "::error::parallel_games must be 1..4"; exit 1; }
           int_in_range "$HASH"   1 4096 || { echo "::error::hash must be 1..4096"; exit 1; }
+          int_in_range "$BASE_THREADS" 1 8 || { echo "::error::base_threads must be 1..8"; exit 1; }
+          int_in_range "$NEW_THREADS"  1 8 || { echo "::error::new_threads must be 1..8"; exit 1; }
+          if (( PAR * (BASE_THREADS + NEW_THREADS) > 4 )); then
+            echo "::warning::$PAR parallel game(s) x ($BASE_THREADS + $NEW_THREADS) threads exceeds 4 vCPU: timing will be unreliable (lower parallel_games or the thread counts)"
+          fi
           [[ "$TC" =~ ^[0-9]+(\.[0-9]+)?(\+[0-9]+(\.[0-9]+)?)?$ ]] || { echo "::error::bad tc (expected e.g. 5+0.05)"; exit 1; }
           [[ "$ELO0" =~ ^-?[0-9]+(\.[0-9]+)?$ && "$ELO1" =~ ^-?[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::elo0/elo1 must be numbers"; exit 1; }
           [[ "$CXXFLAGS_IN" =~ ^[-A-Za-z0-9_=\ ]+$ ]] || { echo "::error::bad cxxflags"; exit 1; }
@@ -175,14 +190,20 @@ jobs:
           ROUNDS: ${{ inputs.rounds }}
           PAR: ${{ inputs.parallel_games }}
           HASH: ${{ inputs.hash }}
+          BASE_THREADS: ${{ inputs.base_threads }}
+          NEW_THREADS: ${{ inputs.new_threads }}
           SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
           chmod +x bin/new bin/base bin/fastchess     # artifacts lose the executable bit
           cd bin
+          # "Threads" is only sent when it differs from 1, so engines without that option still work.
+          base_opts=(); new_opts=()
+          if [ "$BASE_THREADS" != "1" ]; then base_opts+=("option.Threads=$BASE_THREADS"); fi
+          if [ "$NEW_THREADS"  != "1" ]; then new_opts+=("option.Threads=$NEW_THREADS"); fi
           ./fastchess \
-            -engine cmd=./new name=new \
-            -engine cmd=./base name=base \
+            -engine cmd=./new name=new "${new_opts[@]}" \
+            -engine cmd=./base name=base "${base_opts[@]}" \
             -each proto=uci tc="$TC" option.Hash="$HASH" \
             -openings file=openings.epd format=epd order=random \
             -srand $((1000 + SHARD)) \
@@ -228,6 +249,8 @@ jobs:
           ELO0: ${{ inputs.elo0 }}
           ELO1: ${{ inputs.elo1 }}
           TC: ${{ inputs.tc }}
+          BASE_THREADS: ${{ inputs.base_threads }}
+          NEW_THREADS: ${{ inputs.new_threads }}
           BASE_FILE: ${{ needs.build.outputs.base_file }}
           NEW_FILE: ${{ needs.build.outputs.new_file }}
           COMMIT: ${{ github.sha }}
@@ -238,7 +261,7 @@ jobs:
           (( ${#files[@]} > 0 )) || { echo "::error::no PGN files were produced"; exit 1; }
           cat "${files[@]}" > all-games.pgn
           {
-            echo "Base \`$BASE_FILE\` vs new \`$NEW_FILE\` (commit \`${COMMIT:0:10}\`) at TC \`$TC\` -- ${#files[@]} shard(s)"
+            echo "Base \`$BASE_FILE\` vs new \`$NEW_FILE\` (commit \`${COMMIT:0:10}\`) at TC \`$TC\`, threads base/new = $BASE_THREADS/$NEW_THREADS -- ${#files[@]} shard(s)"
             echo
             python3 tools/aggregate.py --elo0 "$ELO0" --elo1 "$ELO1" --new new --base base "${files[@]}"
           } | tee -a "$GITHUB_STEP_SUMMARY"
