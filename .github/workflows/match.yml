@@ -1,0 +1,123 @@
+name: JORO vs Leela Chess Zero
+
+on:
+  workflow_dispatch:
+    inputs:
+      opening:
+        description: "Opening"
+        type: choice
+        default: random
+        options: [random, startpos, italian, sicilian, queens_gambit, kings_gambit, french]
+      games:
+        description: "Number of games (colours alternate, same opening for each pair)"
+        type: string
+        default: "10"
+      time_control:
+        description: "Timing (movetime:<ms> = fixed time per move, tc:<seconds>+<increment>)"
+        type: choice
+        default: "movetime:1000"
+        options:
+          - "movetime:200"
+          - "movetime:500"
+          - "movetime:1000"
+          - "movetime:3000"
+          - "movetime:5000"
+          - "tc:60+1"
+          - "tc:180+2"
+          - "tc:300+3"
+      threads:
+        description: "Threads per engine"
+        type: string
+        default: "1"
+      hash:
+        description: "JORO hash (MB)"
+        type: string
+        default: "64"
+      judge_nodes:
+        description: "lc0 nodes per position for the post-game rating analysis"
+        type: string
+        default: "100"
+      seed:
+        description: "Opening seed (0 = random)"
+        type: string
+        default: "0"
+      source:
+        description: "JORO source file in the repo"
+        type: string
+        default: "JOROv7.cpp"
+      network_url:
+        description: "Leela network (.pb.gz) - check the link is still valid"
+        type: string
+        default: "https://storage.lczero.org/files/networks-contrib/t1-256x10-distilled-swa-2432500.pb.gz"
+      lc0_ref:
+        description: "lc0 git branch/tag"
+        type: string
+        default: "release/0.31"
+
+jobs:
+  match:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build libopenblas-dev python3-pip python3-venv zlib1g-dev
+          pip install --user meson
+          pip install python-chess matplotlib
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Build JORO
+        run: |
+          g++ -std=c++17 -O2 -pthread -o joro "${{ inputs.source }}"
+          echo "uci" | ./joro | head -3
+
+      - name: Cache lc0
+        id: lc0cache
+        uses: actions/cache@v4
+        with:
+          path: lc0-bin
+          key: lc0-${{ inputs.lc0_ref }}-${{ runner.os }}
+
+      - name: Build lc0 (CPU, BLAS)
+        if: steps.lc0cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 -b "${{ inputs.lc0_ref }}" --recurse-submodules https://github.com/LeelaChessZero/lc0.git
+          cd lc0
+          meson setup build --buildtype release -Dgtest=false
+          ninja -C build lc0
+          mkdir -p ../lc0-bin
+          cp build/lc0 ../lc0-bin/lc0
+
+      - name: Download Leela network
+        run: |
+          curl -L --fail -o net.pb.gz "${{ inputs.network_url }}"
+          ls -l net.pb.gz
+          ./lc0-bin/lc0 --version || true
+
+      - name: Play the match
+        run: |
+          python3 match_runner.py \
+            --joro ./joro \
+            --lc0 ./lc0-bin/lc0 \
+            --weights ./net.pb.gz \
+            --opening "${{ inputs.opening }}" \
+            --games "${{ inputs.games }}" \
+            --tc "${{ inputs.time_control }}" \
+            --threads "${{ inputs.threads }}" \
+            --hash "${{ inputs.hash }}" \
+            --judge-nodes "${{ inputs.judge_nodes }}" \
+            --seed "${{ inputs.seed }}" \
+            --out results
+
+      - name: Upload results (PNG per game, summary, PGN)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: joro-vs-leela-results
+          path: |
+            results/*.png
+            results/games.pgn
+            results/results.json
