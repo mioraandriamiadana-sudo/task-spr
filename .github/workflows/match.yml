@@ -41,8 +41,8 @@ on:
         description: "Opening seed (0 = random)"
         type: string
         default: "0"
-      source:
-        description: "JORO source file in the repo"
+      joro_version:
+        description: "JORO version to test: file name (JOROv24.cpp), short name (v29, 29) or path. Available versions are listed in the log if not found."
         type: string
         default: "JOROv7.cpp"
       network_url:
@@ -69,9 +69,35 @@ jobs:
           pip install python-chess matplotlib
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
+      - name: Select JORO version
+        id: ver
+        env:
+          REQ: ${{ inputs.joro_version }}
+        run: |
+          echo "JORO sources found in the repository:"
+          find . -type f -iname 'joro*.cpp' -not -path './lc0/*' | sort | sed 's/^/  /'
+          norm() { basename "$1" | tr 'A-Z' 'a-z' | sed -E 's/\.cpp$//; s/^joro//; s/^[-_ ]?v?//'; }
+          want=$(norm "$REQ")
+          FILE=""
+          if [ -f "$REQ" ]; then
+            FILE="$REQ"
+          else
+            while IFS= read -r f; do
+              if [ "$(norm "$f")" = "$want" ]; then FILE="$f"; break; fi
+            done < <(find . -type f -iname 'joro*.cpp' -not -path './lc0/*' | sort)
+          fi
+          if [ -z "$FILE" ]; then
+            echo "::error::JORO version '$REQ' not found. Pick one of the files listed above."
+            exit 1
+          fi
+          LABEL=$(basename "$FILE" .cpp)
+          echo "file=$FILE" >> "$GITHUB_OUTPUT"
+          echo "label=$LABEL" >> "$GITHUB_OUTPUT"
+          echo "### Tested version: \`$LABEL\` ($FILE)" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Build JORO
         run: |
-          g++ -std=c++17 -O2 -pthread -o joro "${{ inputs.source }}"
+          g++ -std=c++17 -O2 -pthread -o joro "${{ steps.ver.outputs.file }}"
           echo "uci" | ./joro | head -3
 
       - name: Cache lc0
@@ -116,7 +142,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: joro-vs-leela-results
+          name: ${{ steps.ver.outputs.label }}-vs-leela-results
           path: |
             results/*.png
             results/games.pgn
