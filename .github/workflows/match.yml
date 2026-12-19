@@ -27,18 +27,16 @@ on:
         type: string
         default: "10"
       time_control:
-        description: "Timing (movetime:<ms> = fixed time per move, tc:<seconds>+<increment>)"
+        description: "Time control (whole game, per side)"
         type: choice
-        default: "movetime:1000"
+        default: "blitz 3min+0"
         options:
-          - "movetime:200"
-          - "movetime:500"
-          - "movetime:1000"
-          - "movetime:3000"
-          - "movetime:5000"
-          - "tc:60+1"
-          - "tc:180+2"
-          - "tc:300+3"
+          - "blitz 2min+0"
+          - "blitz 3min+0"
+          - "blitz 5min+0"
+          - "rapid 8min+0"
+          - "rapid 10min+0"
+          - "rapid 15min+0"
       threads:
         description: "Threads per engine"
         type: string
