@@ -12,6 +12,10 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
+OPP = "Leela"            # opponent label (set in main)
+RMODE = "acpl"           # "acpl" or "ccrl"
+ANCHOR = 0               # opponent CCRL rating (ccrl mode)
+
 OPENINGS = {
     "italian": [
         "e2e4 e7e5 g1f3 b8c6 f1c4 f8c5",
@@ -172,10 +176,14 @@ def plot_game(path, g):
     ax.set_ylim(-10, 10)
     ax.set_xlabel("ply")
     ax.set_ylabel("eval (pawns, white pov, judged by lc0)")
-    w, b = ("JORO", "Leela") if g["joro_white"] else ("Leela", "JORO")
+    w, b = ("JORO", OPP) if g["joro_white"] else (OPP, "JORO")
     ax.set_title(f"Game {g['n']}: {w} (white) vs {b} (black)   {g['result']}  [{g['reason']}]   {g['opening']}", fontsize=10)
-    txt = (f"JORO : ACPL {g['joro_acpl']:.1f}   est. rating {g['joro_rating']}\n"
-           f"Leela: ACPL {g['leela_acpl']:.1f}   est. rating {g['leela_rating']}")
+    if RMODE == "ccrl":
+        txt = (f"JORO : performance {g['joro_rating']} (CCRL scale)   ACPL {g['joro_acpl']:.1f}\n"
+               f"{OPP}: CCRL {g['leela_rating']} (anchor)   ACPL {g['leela_acpl']:.1f}")
+    else:
+        txt = (f"JORO : ACPL {g['joro_acpl']:.1f}   est. rating {g['joro_rating']}\n"
+               f"{OPP}: ACPL {g['leela_acpl']:.1f}   est. rating {g['leela_rating']}")
     ax.text(0.02, 0.04, txt, transform=ax.transAxes, fontsize=9, family="monospace",
             bbox=dict(boxstyle="round", fc="white", ec="gray"))
     fig.tight_layout()
@@ -195,15 +203,20 @@ def plot_summary(path, games, tcname):
     ax = axs[0]
     cols = ["#2ca02c" if g["joro_score"] == 1 else ("#d62728" if g["joro_score"] == 0 else "#999999") for g in games]
     ax.bar(xs, [g["joro_rating"] for g in games], width=0.38, color=cols, label="JORO (green win / grey draw / red loss)")
-    ax.bar([x + 0.4 for x in xs], [g["leela_rating"] for g in games], width=0.38, color="#1f77b4", label="Leela")
-    ax.set_title("Estimated rating per game (from ACPL)")
+    ax.bar([x + 0.4 for x in xs], [g["leela_rating"] for g in games], width=0.38, color="#1f77b4", label=OPP)
+    ax.set_title("Rating per game: " + ("performance on the CCRL scale (opponent = CCRL anchor)" if RMODE == "ccrl" else "estimated from ACPL"))
     ax.set_xlabel("game"); ax.set_ylabel("rating"); ax.legend(fontsize=8)
     axs[1].plot(xs, cum, marker="o"); axs[1].axhline(50, color="gray", lw=0.8)
     axs[1].set_ylim(0, 100); axs[1].set_title("JORO cumulative score %"); axs[1].set_xlabel("game")
-    axs[2].plot(xs, elo, marker="o", color="#9467bd"); axs[2].axhline(0, color="gray", lw=0.8)
-    axs[2].set_title("JORO Elo difference vs Leela (running, rough)"); axs[2].set_xlabel("game")
+    if RMODE == "ccrl":
+        axs[2].plot(xs, [ANCHOR + e for e in elo], marker="o", color="#9467bd"); axs[2].axhline(ANCHOR, color="gray", lw=0.8)
+        axs[2].set_title(f"JORO running rating on the CCRL scale (anchor {OPP} = {ANCHOR}, rough)")
+    else:
+        axs[2].plot(xs, elo, marker="o", color="#9467bd"); axs[2].axhline(0, color="gray", lw=0.8)
+        axs[2].set_title(f"JORO Elo difference vs {OPP} (running, rough)")
+    axs[2].set_xlabel("game")
     w = sum(1 for g in games if g["joro_score"] == 1); d = sum(1 for g in games if g["joro_score"] == 0.5); l = n - w - d
-    fig.suptitle(f"JORO vs Leela Chess Zero | {tcname} | +{w} ={d} -{l} ({100 * pts / n:.1f}%)", fontsize=12)
+    fig.suptitle(f"JORO vs {OPP} | {tcname} | +{w} ={d} -{l} ({100 * pts / n:.1f}%)", fontsize=12)
     fig.tight_layout(rect=(0, 0, 1, 0.97))
     fig.savefig(path, dpi=130)
     plt.close(fig)
@@ -212,8 +225,12 @@ def plot_summary(path, games, tcname):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--joro", required=True)
-    ap.add_argument("--lc0", required=True)
-    ap.add_argument("--weights", required=True)
+    ap.add_argument("--opponent", default="leela", choices=["leela", "stockfish"])
+    ap.add_argument("--lc0", default="")
+    ap.add_argument("--weights", default="")
+    ap.add_argument("--stockfish", default="")
+    ap.add_argument("--rating-mode", default="acpl", choices=["acpl", "ccrl"])
+    ap.add_argument("--opp-ccrl", type=int, default=0, help="CCRL rating of the opponent (ccrl mode); 0 = built-in guess")
     ap.add_argument("--opening", default="random", choices=list(OPENINGS.keys()))
     ap.add_argument("--games", type=int, default=10)
     ap.add_argument("--tc", default="movetime:1000")
@@ -229,11 +246,23 @@ def main():
     print("seed", seed, flush=True)
     tc = parse_tc(a.tc)
 
+    global OPP, RMODE, ANCHOR
+    RMODE = a.rating_mode
     joro = open_engine(a.joro, "JORO", {"Hash": a.hash, "Threads": a.threads, "Move Overhead": 50, "Ponder": False})
-    leela_opts = {"WeightsFile": a.weights, "Threads": a.threads, "Backend": a.backend, "MoveOverheadMs": 100,
-                  "Move Overhead": 100, "Ponder": False}
-    leela = open_engine(a.lc0, "Leela", leela_opts)
-    judge = open_engine(a.lc0, "Judge", {"WeightsFile": a.weights, "Threads": a.threads, "Backend": a.backend})
+    if a.opponent == "stockfish":
+        OPP = "Stockfish 19"
+        ANCHOR = a.opp_ccrl or 3650
+        leela = open_engine(a.stockfish, "Stockfish", {"Hash": a.hash, "Threads": a.threads, "Move Overhead": 100, "Ponder": False})
+        judge = open_engine(a.stockfish, "Judge", {"Hash": 64, "Threads": a.threads})   # judge = Stockfish (same engine as the opponent)
+    else:
+        OPP = "Leela"
+        ANCHOR = a.opp_ccrl or 3500
+        leela_opts = {"WeightsFile": a.weights, "Threads": a.threads, "Backend": a.backend, "MoveOverheadMs": 100,
+                      "Move Overhead": 100, "Ponder": False}
+        leela = open_engine(a.lc0, "Leela", leela_opts)
+        judge = open_engine(a.lc0, "Judge", {"WeightsFile": a.weights, "Threads": a.threads, "Backend": a.backend})
+    if RMODE == "ccrl":
+        print(f"rating mode CCRL: anchor {OPP} = {ANCHOR} (single game performance = anchor + 400*(2*score-1))", flush=True)
 
     games, pgn_games = [], []
     for idx in range(a.games):
@@ -248,6 +277,9 @@ def main():
         joro_score = {"1-0": 1.0, "0-1": 0.0, "1/2-1/2": 0.5}[result]
         if not joro_white:
             joro_score = 1.0 - joro_score
+        if RMODE == "ccrl":      # performance on the CCRL scale: the opponent is the anchor
+            j_rt = ANCHOR + int(round(400 * (2 * joro_score - 1)))
+            l_rt = ANCHOR
         name = " ".join(book_san(book)) if book else "start position"
         g = dict(n=idx + 1, joro_white=joro_white, result=result, reason=reason, plies=len(moves), book_plies=len(book),
                  opening=name, evals=evals, joro_acpl=j_acpl, joro_rating=j_rt, leela_acpl=l_acpl, leela_rating=l_rt,
@@ -256,13 +288,13 @@ def main():
         plot_game(os.path.join(a.out, f"game_{idx + 1:02d}.png"), g)
         pg = chess.pgn.Game.from_board(board)
         pg.headers.update({"Event": "JORO vs Leela", "Round": str(idx + 1), "Result": result, "Termination": reason,
-                           "White": "JORO" if joro_white else "Leela Chess Zero",
-                           "Black": "Leela Chess Zero" if joro_white else "JORO",
+                           "White": "JORO" if joro_white else OPP,
+                           "Black": OPP if joro_white else "JORO",
                            "TimeControl": a.tc, "Date": datetime.date.today().strftime("%Y.%m.%d")})
         with open(os.path.join(a.out, "games.pgn"), "a") as f:
             print(pg, file=f, end="\n\n")
-        print(f"game {idx + 1}/{a.games}: {'JORO' if joro_white else 'Leela'} white  {result} ({reason}) "
-              f"JORO {j_rt} (ACPL {j_acpl:.1f})  Leela {l_rt} (ACPL {l_acpl:.1f})", flush=True)
+        print(f"game {idx + 1}/{a.games}: {'JORO' if joro_white else OPP} white  {result} ({reason}) "
+              f"JORO {j_rt} (ACPL {j_acpl:.1f})  {OPP} {l_rt} (ACPL {l_acpl:.1f})", flush=True)
         plot_summary(os.path.join(a.out, "summary.png"), games, a.tc)
         with open(os.path.join(a.out, "results.json"), "w") as f:
             json.dump(dict(seed=seed, opening=a.opening, tc=a.tc, games=[{k: v for k, v in x.items() if k != "evals"} for x in games]), f, indent=1)
@@ -274,9 +306,12 @@ def main():
             pass
     w = sum(1 for g in games if g["joro_score"] == 1); d = sum(1 for g in games if g["joro_score"] == 0.5); l = len(games) - w - d
     s = (w + d / 2) / len(games)
-    lines = ["## JORO vs Leela Chess Zero", f"Opening: **{a.opening}**, time: **{a.tc}**, games: **{len(games)}**",
-             f"Score JORO: **+{w} ={d} -{l}** ({100 * s:.1f}%), Elo diff about {elo_diff(s, len(games)):+.0f}", "",
-             "| # | JORO colour | result | JORO rating | Leela rating | JORO ACPL | Leela ACPL |", "|--|--|--|--|--|--|--|"]
+    basis = (f"CCRL scale, anchor {OPP} = {ANCHOR} (JORO column = performance of that game)" if RMODE == "ccrl"
+             else "estimated from ACPL")
+    lines = [f"## JORO vs {OPP}", f"Opening: **{a.opening}**, time: **{a.tc}**, games: **{len(games)}**",
+             f"Score JORO: **+{w} ={d} -{l}** ({100 * s:.1f}%), Elo diff about {elo_diff(s, len(games)):+.0f}",
+             f"Rating basis: {basis}", "",
+             f"| # | JORO colour | result | JORO rating | {OPP} rating | JORO ACPL | {OPP} ACPL |", "|--|--|--|--|--|--|--|"]
     for g in games:
         lines.append(f"| {g['n']} | {'white' if g['joro_white'] else 'black'} | {g['result']} | {g['joro_rating']} | {g['leela_rating']} | "
                      f"{g['joro_acpl']:.1f} | {g['leela_acpl']:.1f} |")
