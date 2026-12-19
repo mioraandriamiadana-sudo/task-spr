@@ -8,6 +8,20 @@ on:
         type: choice
         default: random
         options: [random, startpos, italian, sicilian, queens_gambit, kings_gambit, french]
+      opponent:
+        description: "Opponent of JORO"
+        type: choice
+        default: leela
+        options: [leela, stockfish19]
+      rating_mode:
+        description: "Game rating: acpl (estimated from average centipawn loss) or ccrl (performance on the CCRL scale, anchored on the opponent's CCRL rating)"
+        type: choice
+        default: acpl
+        options: [acpl, ccrl]
+      opp_ccrl:
+        description: "CCRL rating of the opponent for ccrl mode (0 = built-in guess: Stockfish 3650, Leela 3500). Take the real value from computerchess.org.uk for your time control/hardware."
+        type: string
+        default: "0"
       games:
         description: "Number of games (colours alternate, same opening for each pair)"
         type: string
@@ -50,9 +64,13 @@ on:
         type: string
         default: "https://storage.lczero.org/files/networks-contrib/t1-256x10-distilled-swa-2432500.pb.gz"
       lc0_ref:
-        description: "lc0 git branch/tag"
+        description: "lc0 git branch/tag (leela only)"
         type: string
         default: "release/0.31"
+      stockfish_ref:
+        description: "Stockfish git tag (stockfish19 only)"
+        type: string
+        default: "sf_19"
 
 jobs:
   match:
@@ -100,7 +118,26 @@ jobs:
           g++ -std=c++17 -O2 -pthread -o joro "${{ steps.ver.outputs.file }}"
           echo "uci" | ./joro | head -3
 
+      - name: Cache Stockfish
+        if: inputs.opponent == 'stockfish19'
+        id: sfcache
+        uses: actions/cache@v4
+        with:
+          path: sf-bin
+          key: stockfish-${{ inputs.stockfish_ref }}-${{ runner.os }}
+
+      - name: Build Stockfish
+        if: inputs.opponent == 'stockfish19' && steps.sfcache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 -b "${{ inputs.stockfish_ref }}" https://github.com/official-stockfish/Stockfish.git
+          cd Stockfish/src
+          make -j"$(nproc)" build ARCH=native || make -j"$(nproc)" build ARCH=x86-64-avx2
+          mkdir -p ../../sf-bin
+          cp stockfish ../../sf-bin/stockfish
+          echo uci | ../../sf-bin/stockfish | head -3
+
       - name: Cache lc0
+        if: inputs.opponent == 'leela'
         id: lc0cache
         uses: actions/cache@v4
         with:
@@ -108,7 +145,7 @@ jobs:
           key: lc0-${{ inputs.lc0_ref }}-${{ runner.os }}
 
       - name: Build lc0 (CPU, BLAS)
-        if: steps.lc0cache.outputs.cache-hit != 'true'
+        if: inputs.opponent == 'leela' && steps.lc0cache.outputs.cache-hit != 'true'
         run: |
           git clone --depth 1 -b "${{ inputs.lc0_ref }}" --recurse-submodules https://github.com/LeelaChessZero/lc0.git
           cd lc0
@@ -118,6 +155,7 @@ jobs:
           cp build/lc0 ../lc0-bin/lc0
 
       - name: Download Leela network
+        if: inputs.opponent == 'leela'
         run: |
           curl -L --fail -o net.pb.gz "${{ inputs.network_url }}"
           ls -l net.pb.gz
@@ -125,10 +163,15 @@ jobs:
 
       - name: Play the match
         run: |
+          OPP="${{ inputs.opponent }}"
           python3 match_runner.py \
             --joro ./joro \
+            --opponent "${OPP%19}" \
             --lc0 ./lc0-bin/lc0 \
             --weights ./net.pb.gz \
+            --stockfish ./sf-bin/stockfish \
+            --rating-mode "${{ inputs.rating_mode }}" \
+            --opp-ccrl "${{ inputs.opp_ccrl }}" \
             --opening "${{ inputs.opening }}" \
             --games "${{ inputs.games }}" \
             --tc "${{ inputs.time_control }}" \
@@ -142,7 +185,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.ver.outputs.label }}-vs-leela-results
+          name: ${{ steps.ver.outputs.label }}-vs-${{ inputs.opponent }}-results
           path: |
             results/*.png
             results/games.pgn
