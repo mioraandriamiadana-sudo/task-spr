@@ -73,6 +73,9 @@ def parse_tc(s):
     m = re.fullmatch(r"movetime:(\d+)", s)
     if m:
         return ("movetime", int(m.group(1)) / 1000.0, 0.0)
+    m = re.fullmatch(r"(?:blitz|rapid)\s+(\d+(?:\.\d+)?)min\+(\d+(?:\.\d+)?)", s.strip())   # e.g. "blitz 3min+0"
+    if m:
+        return ("tc", 60 * float(m.group(1)), float(m.group(2)))
     m = re.fullmatch(r"tc:(\d+(?:\.\d+)?)\+(\d+(?:\.\d+)?)", s)
     if m:
         return ("tc", float(m.group(1)), float(m.group(2)))
