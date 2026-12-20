@@ -13,15 +13,6 @@ on:
         type: choice
         default: leela
         options: [leela, stockfish19]
-      rating_mode:
-        description: "Game rating: acpl (estimated from average centipawn loss) or ccrl (performance on the CCRL scale, anchored on the opponent's CCRL rating)"
-        type: choice
-        default: acpl
-        options: [acpl, ccrl]
-      opp_ccrl:
-        description: "CCRL rating of the opponent for ccrl mode (0 = built-in guess: Stockfish 3650, Leela 3500). Take the real value from computerchess.org.uk for your time control/hardware."
-        type: string
-        default: "0"
       games:
         description: "Number of games (colours alternate, same opening for each pair)"
         type: string
@@ -45,10 +36,6 @@ on:
         description: "JORO hash (MB)"
         type: string
         default: "64"
-      judge_nodes:
-        description: "lc0 nodes per position for the post-game rating analysis"
-        type: string
-        default: "100"
       seed:
         description: "Opening seed (0 = random)"
         type: string
@@ -168,14 +155,11 @@ jobs:
             --lc0 ./lc0-bin/lc0 \
             --weights ./net.pb.gz \
             --stockfish ./sf-bin/stockfish \
-            --rating-mode "${{ inputs.rating_mode }}" \
-            --opp-ccrl "${{ inputs.opp_ccrl }}" \
             --opening "${{ inputs.opening }}" \
             --games "${{ inputs.games }}" \
             --tc "${{ inputs.time_control }}" \
             --threads "${{ inputs.threads }}" \
             --hash "${{ inputs.hash }}" \
-            --judge-nodes "${{ inputs.judge_nodes }}" \
             --seed "${{ inputs.seed }}" \
             --out results
 
