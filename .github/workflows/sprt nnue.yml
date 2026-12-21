@@ -1,0 +1,77 @@
+# JORO - SPRT of a network against the hand-crafted evaluation (or against another network), with fastchess.
+# Run it from the Actions tab: "sprt" -> "Run workflow".
+#
+# Put this file at   .github/workflows/sprt.yml   and the script at   scripts/sprt.sh
+#
+# Both sides are the same binary built from `source`; only the UCI options differ:
+#   test side:  EvalFile = net,  UseNNUE true
+#   base side:  UseNNUE false (hand-crafted)   or   EvalFile = base_net
+# The test stops by itself when the SPRT is decided (LLR reaches +-2.94 for alpha = beta = 0.05), or after `minutes`.
+# The result is written to the summary of the run (open the run, "Summary"), and the games are kept as an artifact.
+name: sprt
+
+on:
+  workflow_dispatch:
+    inputs:
+      net:
+        description: "Network to test: a path in the repository (nets/net1.nnue) or a URL"
+        default: "nets/net1.nnue"
+      base_net:
+        description: "Baseline network (path or URL). Empty = hand-crafted evaluation"
+        default: ""
+      source:
+        description: "Engine source file in the repository"
+        default: "JOROv5.cpp"
+      nnue_h:
+        description: "NNUE hidden size the engine is compiled with (must match the networks)"
+        default: "128"
+      tc:
+        description: "Time control (seconds+increment), e.g. 8+0.08"
+        default: "8+0.08"
+      elo0:
+        description: "SPRT H0 (Elo, logistic)"
+        default: "0"
+      elo1:
+        description: "SPRT H1 (Elo, logistic)"
+        default: "5"
+      minutes:
+        description: "Maximum duration in minutes (the job is cut at 6 hours)"
+        default: "330"
+      hash:
+        description: "Hash MB per engine"
+        default: "16"
+
+permissions:
+  contents: read
+
+jobs:
+  sprt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: SPRT
+        env:
+          NET: ${{ inputs.net }}
+          BASE_NET: ${{ inputs.base_net }}
+          SRC: ${{ inputs.source }}
+          NNUE_H: ${{ inputs.nnue_h }}
+          TC: ${{ inputs.tc }}
+          ELO0: ${{ inputs.elo0 }}
+          ELO1: ${{ inputs.elo1 }}
+          MINUTES: ${{ inputs.minutes }}
+          HASH: ${{ inputs.hash }}
+          OUT: sprt_out
+        run: bash scripts/sprt.sh
+
+      - name: Keep the games and the log
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sprt-${{ github.run_id }}
+          path: |
+            sprt_out/games.pgn
+            sprt_out/sprt_clean.log
+            sprt_out/summary.md
+          retention-days: 30
