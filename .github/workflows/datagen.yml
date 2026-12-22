@@ -25,18 +25,18 @@ on:
         default: "8"
       source:
         description: "Engine source file in the repository"
-        default: "JOROv5.cpp"
+        default: "JOROv6.cpp"
       nnue_h:
         description: "NNUE hidden size the engine is compiled with (must match the network, if any)"
         default: "128"
-      net_url:
-        description: "Optional: URL of a .nnue to label the positions with (iterative training). Empty = hand-crafted evaluation"
+      net:
+        description: "Network that plays the games and labels the positions: path in the repository (nets/net1.nnue) or URL. Empty = hand-crafted evaluation"
         default: ""
       seed_base:
         description: "Optional: first seed (shard i uses seed_base + i). Empty = run number * 1000 + 1"
         default: ""
       release_tag:
-        description: "GitHub release that receives the data files (created if missing)"
+        description: "GitHub release that receives the data files (created if missing). Use another tag for each iteration, e.g. data2"
         default: "data"
 
 permissions:
@@ -73,12 +73,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download the labelling network
-        if: ${{ inputs.net_url != '' }}
-        env:
-          NET_URL: ${{ inputs.net_url }}
-        run: curl -fL --retry 3 -o net.nnue "$NET_URL"
-
       - name: Generate
         env:
           SRC: ${{ inputs.source }}
@@ -88,7 +82,7 @@ jobs:
           RANDPLY: ${{ inputs.randply }}
           SEED_BASE: ${{ inputs.seed_base }}
           SHARD: ${{ matrix.shard }}
-          NET: ${{ inputs.net_url != '' && 'net.nnue' || '' }}
+          NET: ${{ inputs.net }}
           PREFIX: jorodata_r${{ github.run_id }}
           OUT: out
         run: bash scripts/datagen_shard.sh
