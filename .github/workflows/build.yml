@@ -1,0 +1,68 @@
+# JORO - builds the engine with the network inside (one file), for Linux x86-64.
+# Run it from the Actions tab: "build" -> "Run workflow", then download the artifact of the run (a zip with the binary).
+#
+# Put this file at   .github/workflows/build.yml
+#
+# Three builds are made; use the highest one the machine can run (the other two are slower but run everywhere):
+#   joro-x86-64     any 64-bit PC
+#   joro-x86-64-v2  CPUs from about 2009 (SSE4.2)
+#   joro-x86-64-v3  CPUs from about 2015 (AVX2) - the fastest for the network evaluation
+# The binaries are statically linked: they need nothing else installed.
+name: build
+
+on:
+  workflow_dispatch:
+    inputs:
+      net:
+        description: "Network to put inside the engine (path in the repository)"
+        default: "nets/net1.nnue"
+      source:
+        description: "Engine source file in the repository"
+        default: "JOROv6.cpp"
+      nnue_h:
+        description: "NNUE hidden size (must match the network)"
+        default: "128"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86-64, x86-64-v2, x86-64-v3]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        env:
+          NET: ${{ inputs.net }}
+          SRC: ${{ inputs.source }}
+          NNUE_H: ${{ inputs.nnue_h }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          test -f "$NET" || { echo "network file '$NET' not found in the repository"; exit 1; }
+          g++ -std=c++17 -O3 -march="$ARCH" -static -pthread -DNNUE_H="$NNUE_H" -DEVALFILE="\"$NET\"" -o "joro-$ARCH" "$SRC"
+          ls -l "joro-$ARCH"
+
+      - name: Check that it runs and uses the network
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          need=""
+          [ "$ARCH" = "x86-64-v3" ] && need="avx2"
+          [ "$ARCH" = "x86-64-v2" ] && need="sse4_2"
+          if [ -n "$need" ] && ! grep -q "$need" /proc/cpuinfo; then echo "this runner has no $need: the binary is built but not run"; exit 0; fi
+          out=$(printf 'uci\nposition startpos\ngo depth 8\nisready\nnnue info\nquit\n' | timeout 120 "./joro-$ARCH")
+          echo "$out" | grep -E "id name|NNUE|bestmove"
+          echo "$out" | grep -q "bestmove" || { echo "no bestmove"; exit 1; }
+          echo "$out" | grep -q "embedded" || { echo "the network is not inside the binary"; exit 1; }
+
+      - name: Keep the binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: joro-linux-${{ matrix.arch }}
+          path: joro-${{ matrix.arch }}
+          retention-days: 30
