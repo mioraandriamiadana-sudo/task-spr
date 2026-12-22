@@ -2,12 +2,13 @@
 # One data-generation shard for JORO (used by .github/workflows/datagen.yml, can also be run by hand).
 #   build  ->  datagen on all cores for a time limit  ->  clean  ->  split into <=800 MB chunks  ->  zstd
 # Every setting is an environment variable (defaults in brackets):
-#   SRC [JOROv5.cpp]  NNUE_H [128]  NODES [5000]  MINUTES [300] (or TIME_LIMIT, e.g. 20s)  RANDPLY [8]  HASH [16] (MB per thread)
+#   SRC [JOROv6.cpp]  NNUE_H [128]  NODES [5000]  MINUTES [300] (or TIME_LIMIT, e.g. 20s)  RANDPLY [8]  HASH [16] (MB per thread)
 #   SEED_BASE [run number * 1000 + 1] + SHARD [0] = seed (or give SEED directly)   THREADS [nproc]
-#   NET [] path of a .nnue to label with (iterative training), PREFIX [jorodata], OUT [out]
+#   NET [] network that labels the positions AND plays the games (path or URL; empty = hand-crafted evaluation)
+#   PREFIX [jorodata], OUT [out]
 set -euo pipefail
 
-SRC="${SRC:-JOROv5.cpp}"
+SRC="${SRC:-JOROv6.cpp}"
 NNUE_H="${NNUE_H:-128}"
 NODES="${NODES:-5000}"
 MINUTES="${MINUTES:-300}"
@@ -27,8 +28,16 @@ printf 'bench 9\nquit\n' | ./joro | tail -1
 
 EVAL_ARGS=()
 if [[ -n "$NET" ]]; then
-  [[ -f "$NET" ]] || { echo "network file '$NET' not found"; exit 1; }
-  EVAL_ARGS=(evalfile "$NET")
+  if [[ "$NET" =~ ^https?:// ]]; then
+    curl -fL --retry 3 -sS -o net.nnue "$NET"
+    NETFILE=net.nnue
+  else
+    [[ -f "$NET" ]] || { echo "network file '$NET' not found"; exit 1; }
+    NETFILE="$NET"
+  fi
+  printf 'nnue load %s\nquit\n' "$NETFILE" | ./joro | tee net_load.txt
+  grep -q "NNUE loaded" net_load.txt || { echo "this build cannot load the network (check nnue_h)"; exit 1; }
+  EVAL_ARGS=(evalfile "$NETFILE")
 fi
 
 echo "== datagen: seed $SEED, $THREADS thread(s), $NODES nodes/move, limit $LIMIT"
@@ -48,6 +57,7 @@ if [[ ! -s all.txt ]]; then echo "no positions were generated"; exit 1; fi
 mkdir -p "$OUT"
 awk -F' \\| ' '{ c[$3]++; n++ } END { printf "positions %d  white %.1f%%  draw %.1f%%  black %.1f%%\n", n, 100*c["1.0"]/n, 100*c["0.5"]/n, 100*c["0.0"]/n }' all.txt \
   | tee "$OUT/${PREFIX}_s${SEED}.stats"
+echo "labels: ${NET:-hand-crafted evaluation}, nodes $NODES, randply $RANDPLY" | tee -a "$OUT/${PREFIX}_s${SEED}.stats"
 split -C 800M -d -a 3 --additional-suffix=.txt all.txt "$OUT/${PREFIX}_s${SEED}_"
 rm -f all.txt
 if ! command -v zstd >/dev/null; then
