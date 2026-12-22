@@ -93,6 +93,14 @@ mapfile -t DASH < <(grep -n "^--------------" "$OUT/sprt_clean.log" | cut -d: -f
   fi
   grep -i -E "sprt.*(accepted|completed)|H0 was|H1 was" "$OUT/sprt_clean.log" | tail -n 2 || true
   echo '```'
+  # how the games ended: time forfeits, illegal moves or crashes would make the result meaningless
+  echo "Game endings:"
+  echo '```'
+  grep "^Finished game" "$OUT/sprt_clean.log" | sed -E 's/^[^{]*\{(.*)\}.*$/\1/' | sed -E 's/^(White|Black) /side /' | sort | uniq -c | sort -rn || true
+  echo '```'
+  BAD=$(grep "^Finished game" "$OUT/sprt_clean.log" | grep -i -c -E "on time|illegal|disconnect|stall|crash|lost connection" || true)
+  TOT=$(grep -c "^Finished game" "$OUT/sprt_clean.log" || true)
+  echo "Games ended by time forfeit / illegal move / crash: **${BAD:-0}** of ${TOT:-0}"
 } | tee "$OUT/summary.md"
 [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] && cat "$OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
 true
