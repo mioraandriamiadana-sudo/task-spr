@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# One data-generation shard for JORO (used by .github/workflows/datagen.yml, can also be run by hand).
+# One data-generation shard for JORO (used by .github/workflows/datagen1.yml, can also be run by hand).
 #   build  ->  datagen on all cores for a time limit  ->  clean  ->  split into <=800 MB chunks  ->  zstd
 # Every setting is an environment variable (defaults in brackets):
 #   SRC [JOROv9.cpp]  NNUE_H [128]  NODES [5000]  MINUTES [300] (or TIME_LIMIT, e.g. 20s)  RANDPLY [8]  HASH [16] (MB per thread)
-#   SEED_BASE [run number * 1000 + 1] + SHARD [0] = seed (or give SEED directly)   THREADS [nproc]
+#   SEED_BASE [run number * 1000 + 100001] + SHARD [0] = seed (or give SEED directly)   THREADS [nproc]
 #   NET [] network that labels the positions AND plays the games (path or URL; empty = hand-crafted evaluation)
 #   HCE [0] percent of the hand-crafted evaluation mixed into the network's evaluation (0-100; needs NET and JOROv9)
 #   PREFIX [jorodata], OUT [out]
@@ -16,7 +16,7 @@ MINUTES="${MINUTES:-300}"
 LIMIT="${TIME_LIMIT:-${MINUTES}m}"
 RANDPLY="${RANDPLY:-8}"
 HASH="${HASH:-16}"
-SEED_BASE="${SEED_BASE:-$(( ${GITHUB_RUN_NUMBER:-0} * 1000 + 1 ))}"   # a new run must not repeat the seeds of an older one
+SEED_BASE="${SEED_BASE:-$(( ${GITHUB_RUN_NUMBER:-0} * 1000 + 100001 ))}"   # a new run must not repeat the seeds of an older one
 SEED="${SEED:-$(( SEED_BASE + ${SHARD:-0} ))}"
 THREADS="${THREADS:-$(nproc)}"
 NET="${NET:-}"
