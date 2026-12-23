@@ -1,12 +1,12 @@
 # JORO - self-play data generation for NNUE training, many shards in parallel.
-# Run it from the Actions tab: "datagen" -> "Run workflow". Every shard builds the engine, plays self-play games for `minutes`
+# Run it from the Actions tab: "datagen1" -> "Run workflow". Every shard builds the engine, plays self-play games for `minutes`
 # minutes on all cores of its runner, and uploads zstd-compressed text chunks ("FEN | score | result") to a GitHub release.
 #
-# Put this file at   .github/workflows/datagen.yml   and the script at   scripts/datagen_shard.sh
+# Put this file at   .github/workflows/datagen1.yml   and the script at   scripts/datagen1_shard.sh
 #
 # Cost: shards x minutes of runner time. Public repositories: free. Private repositories: the free plan gives 2000 minutes
 # a month, so 4 shards x 300 minutes (= 1200) uses most of it.
-name: datagen
+name: datagen1
 
 on:
   workflow_dispatch:
@@ -36,7 +36,7 @@ on:
         description: "Percent of hand-crafted evaluation mixed into the network's evaluation (0-100; 0 = network only)"
         default: "25"
       seed_base:
-        description: "Optional: first seed (shard i uses seed_base + i). Empty = run number * 1000 + 1"
+        description: "Optional: first seed (shard i uses seed_base + i). Empty = run number * 1000 + 100001"
         default: ""
       release_tag:
         description: "GitHub release that receives the data files (created if missing). Use another tag for each iteration, e.g. data4"
@@ -89,7 +89,7 @@ jobs:
           HCE: ${{ inputs.hce }}
           PREFIX: jorodata_r${{ github.run_id }}
           OUT: out
-        run: bash scripts/datagen_shard.sh
+        run: bash scripts/datagen1_shard.sh
 
       - name: Upload to the release
         env:
