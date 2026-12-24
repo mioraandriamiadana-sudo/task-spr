@@ -1,0 +1,164 @@
+# JORO - SPSA tuning of the search parameters, many runners in parallel, one SPSA step per round.
+# Run it ONCE from the Actions tab: "spsa" -> "Run workflow". Each run plays one round and then starts the next one by itself
+# (the state travels in the `state` input), until `rounds` rounds are done. To stop it early: cancel the running workflow
+# (before its last job), or set the repository variable SPSA_STOP to 1 (Settings -> Secrets and variables -> Actions -> Variables).
+#
+# Put this file at   .github/workflows/spsa.yml   and the script at   scripts/spsa.py   (needs JOROv8.cpp or newer).
+#
+# One round = `shards` jobs, each playing `pairs` game pairs (plus engine against minus engine, same binary, only UCI options differ).
+# Default: 20 shards x 50 pairs x 2 = 2000 games per round, 40 rounds = 80 000 games, roughly 8 minutes per round (5-6 hours in all;
+# this time is an estimate, look at the first round). The 20 jobs of a round use all the free concurrent jobs: use shards = 16 to leave room for an sprt.
+# Public repositories: free. The result of every round is in the summary of its run; the last round prints the final values:
+# test them with the sprt workflow (input test_opts).
+name: spsa
+
+on:
+  workflow_dispatch:
+    inputs:
+      net:
+        description: "Network used for the games (path in the repository)"
+        default: "nets/net3.nnue"
+      source:
+        description: "Engine source file (JOROv8.cpp or newer)"
+        default: "JOROv8.cpp"
+      nnue_h:
+        description: "NNUE hidden size"
+        default: "128"
+      rounds:
+        description: "Number of rounds (SPSA steps)"
+        default: "40"
+      shards:
+        description: "Parallel jobs per round (the free plan runs 20 at once)"
+        default: "20"
+      pairs:
+        description: "Game pairs per shard and round"
+        default: "50"
+      tc:
+        description: "Time control of the games (seconds+increment)"
+        default: "5+0.05"
+      r_end:
+        description: "SPSA final learning rate (0.01 gave the best result on a toy problem; lower = slower and calmer)"
+        default: "0.01"
+      state:
+        description: "Internal: state of the tuning, filled in by the workflow itself. Leave empty to start a new tuning"
+        default: ""
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build fastchess and the engine
+        env:
+          SRC: ${{ inputs.source }}
+          NNUE_H: ${{ inputs.nnue_h }}
+        run: |
+          git clone -q --depth 1 --branch v1.8.3-alpha https://github.com/Disservin/fastchess fc_src
+          make -C fc_src -j"$(nproc)" >/dev/null
+          cp fc_src/fastchess ./fastchess
+          g++ -std=c++17 -O3 -march=native -pthread -DNNUE_H="$NNUE_H" -o joro "$SRC"
+      - name: State of the tuning
+        id: m
+        env:
+          STATE: ${{ inputs.state }}
+          ROUNDS: ${{ inputs.rounds }}
+          SHARDS: ${{ inputs.shards }}
+          PAIRS: ${{ inputs.pairs }}
+          R_END: ${{ inputs.r_end }}
+        run: |
+          if [ -z "$STATE" ]; then
+            python3 scripts/spsa.py init --engine ./joro --rounds "$ROUNDS" --games-per-round $((SHARDS * PAIRS * 2)) --r-end "$R_END" --out state.json
+          else
+            printf '%s' "$STATE" > state.json
+          fi
+          python3 -c "import json; s = json.load(open('state.json')); print('round', s['round'] + 1, 'of', s['rounds'], '| games so far', s['games_done'])"
+          echo "matrix=$(jq -cn --argjson n "$SHARDS" '[range(0; $n)]')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tools
+          path: |
+            fastchess
+            state.json
+          retention-days: 3
+
+  play:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: tools
+      - name: Play
+        env:
+          SRC: ${{ inputs.source }}
+          NNUE_H: ${{ inputs.nnue_h }}
+          NET: ${{ inputs.net }}
+          TC: ${{ inputs.tc }}
+          PAIRS: ${{ inputs.pairs }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          chmod +x fastchess
+          g++ -std=c++17 -O3 -march=native -pthread -DNNUE_H="$NNUE_H" -o joro "$SRC"
+          curl -fL --retry 3 -sS -o book.zip https://raw.githubusercontent.com/official-stockfish/books/master/UHO_4060_v4.epd.zip
+          unzip -o -q book.zip
+          python3 scripts/spsa.py play --state state.json --shard "$SHARD" --engine ./joro --fastchess ./fastchess \
+            --net "$NET" --book UHO_4060_v4.epd --tc "$TC" --pairs "$PAIRS" --concurrency "$(nproc)" --minutes 30 \
+            --seed "$GITHUB_RUN_ID" --out "result_$SHARD.json"
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: result-${{ matrix.shard }}
+          path: result_${{ matrix.shard }}.json
+          retention-days: 3
+          if-no-files-found: ignore
+
+  aggregate:
+    needs: [prepare, play]
+    if: ${{ always() && needs.prepare.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: tools
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: result-*
+          path: results
+          merge-multiple: true
+      - name: One SPSA step
+        run: python3 scripts/spsa.py aggregate --state state.json --results 'results/result_*.json' --out state_next.json --summary "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: state-after-this-round
+          path: state_next.json
+          retention-days: 30
+      - name: Start the next round
+        if: ${{ vars.SPSA_STOP != '1' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NET: ${{ inputs.net }}
+          SRC: ${{ inputs.source }}
+          NNUE_H: ${{ inputs.nnue_h }}
+          ROUNDS: ${{ inputs.rounds }}
+          SHARDS: ${{ inputs.shards }}
+          PAIRS: ${{ inputs.pairs }}
+          TC: ${{ inputs.tc }}
+          R_END: ${{ inputs.r_end }}
+        run: |
+          if [ "$(cat state_next.json.done)" = "1" ]; then echo "all rounds are done"; exit 0; fi
+          gh workflow run spsa.yml --repo "$GITHUB_REPOSITORY" --ref "${GITHUB_REF_NAME}" \
+            -f net="$NET" -f source="$SRC" -f nnue_h="$NNUE_H" -f rounds="$ROUNDS" -f shards="$SHARDS" \
+            -f pairs="$PAIRS" -f tc="$TC" -f r_end="$R_END" -f state="$(jq -c . state_next.json)"
