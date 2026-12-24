@@ -21,7 +21,7 @@ on:
         default: ""
       source:
         description: "Engine source file in the repository"
-        default: "JOROv5.cpp"
+        default: "JOROv8.cpp"
       nnue_h:
         description: "NNUE hidden size the engine is compiled with (must match the networks)"
         default: "128"
@@ -40,6 +40,9 @@ on:
       hash:
         description: "Hash MB per engine"
         default: "16"
+      test_opts:
+        description: "Extra UCI options of the test side only, e.g. RfpMargin=100 FutBase=110 (the result of an spsa run; needs JOROv8.cpp)"
+        default: ""
 
 permissions:
   contents: read
@@ -62,6 +65,7 @@ jobs:
           ELO1: ${{ inputs.elo1 }}
           MINUTES: ${{ inputs.minutes }}
           HASH: ${{ inputs.hash }}
+          TEST_OPTS: ${{ inputs.test_opts }}
           OUT: sprt_out
         run: bash scripts/sprt.sh
 
