@@ -4,15 +4,16 @@
 #   test side : EvalFile = NET , UseNNUE true
 #   base side : UseNNUE false  (hand-crafted evaluation)     or   EvalFile = BASE_NET , UseNNUE true
 # Settings (environment variables, defaults in brackets):
-#   NET [nets/net1.nnue] (path or URL)   BASE_NET [] (path or URL, empty = hand-crafted)   SRC [JOROv5.cpp]   NNUE_H [128]
+#   NET [nets/net1.nnue] (path or URL)   BASE_NET [] (path or URL, empty = hand-crafted)   SRC [JOROv7.cpp]   NNUE_H [128]
 #   TC [8+0.08]   ELO0 [0]   ELO1 [5]   MODEL [logistic]   MINUTES [330]   HASH [16]   CONCURRENCY [nproc]
 #   BOOK_URL [UHO_4060_v4.epd.zip of official-stockfish/books]   FASTCHESS_TAG [v1.8.3-alpha]   FASTCHESS_BIN [] (skip the build)
 #   OUT [sprt_out]   TIME_LIMIT [] (overrides MINUTES, e.g. 90s)   ROUNDS [100000]
+#   TEST_OPTS [] extra UCI options of the TEST side only, e.g. "RfpMargin=100 FutBase=110" (needs JOROv8.cpp or newer): tests a tuned parameter set
 set -euo pipefail
 
 NET="${NET:-nets/net1.nnue}"
 BASE_NET="${BASE_NET:-}"
-SRC="${SRC:-JOROv5.cpp}"
+SRC="${SRC:-JOROv7.cpp}"
 NNUE_H="${NNUE_H:-128}"
 TC="${TC:-8+0.08}"
 ELO0="${ELO0:-0}"
@@ -40,6 +41,8 @@ echo "== networks"
 fetch "$NET" "$OUT/test.nnue"
 printf 'nnue load %s\nquit\n' "$OUT/test.nnue" | "$OUT/joro" | tee "$OUT/load_test.txt"
 grep -q "NNUE loaded" "$OUT/load_test.txt" || { echo "the test network cannot be loaded by this build (check nnue_h)"; exit 1; }
+TEST_ARGS=()
+for kv in ${TEST_OPTS:-}; do TEST_ARGS+=("option.$kv"); done
 BASE_ARGS=(option.UseNNUE=false)
 BASE_NAME="HCE"
 if [[ -n "$BASE_NET" ]]; then
@@ -69,7 +72,7 @@ echo "book: $BOOK ($(wc -l < "$BOOK") positions)"
 echo "== match: NNUE vs $BASE_NAME, tc $TC, SPRT [$ELO0, $ELO1] ($MODEL), concurrency $CONCURRENCY, limit $LIMIT"
 rc=0
 timeout -s INT "$LIMIT" "$FC" \
-  -engine cmd="$OUT/joro" name=NNUE option.EvalFile="$OUT/test.nnue" option.UseNNUE=true \
+  -engine cmd="$OUT/joro" name=NNUE option.EvalFile="$OUT/test.nnue" option.UseNNUE=true ${TEST_ARGS[@]+"${TEST_ARGS[@]}"} \
   -engine cmd="$OUT/joro" name="$BASE_NAME" "${BASE_ARGS[@]}" \
   -each proto=uci tc="$TC" option.Hash="$HASH" \
   -openings file="$BOOK" format=epd order=random \
