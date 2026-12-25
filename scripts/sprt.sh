@@ -5,7 +5,7 @@
 #   base side : UseNNUE false  (hand-crafted evaluation)     or   EvalFile = BASE_NET , UseNNUE true
 # Settings (environment variables, defaults in brackets):
 #   NET [nets/net1.nnue] (path or URL)   BASE_NET [] (path or URL, empty = hand-crafted)   SRC [JOROv7.cpp]   NNUE_H [128]
-#   BASE_NNUE_H [] (hidden size of BASE_NET, empty = same as NNUE_H)
+#   BASE_NNUE_H [] (hidden size of BASE_NET, empty = detected from the network)
 #   TC [8+0.08]   ELO0 [0]   ELO1 [5]   MODEL [logistic]   MINUTES [330]   HASH [16]   CONCURRENCY [nproc]
 #   BOOK_URL [UHO_4060_v4.epd.zip of official-stockfish/books]   FASTCHESS_TAG [v1.8.3-alpha]   FASTCHESS_BIN [] (skip the build)
 #   OUT [sprt_out]   TIME_LIMIT [] (overrides MINUTES, e.g. 90s)   ROUNDS [100000]
@@ -16,7 +16,7 @@ NET="${NET:-nets/net1.nnue}"
 BASE_NET="${BASE_NET:-}"
 SRC="${SRC:-JOROv7.cpp}"
 NNUE_H="${NNUE_H:-128}"
-BASE_NNUE_H="${BASE_NNUE_H:-$NNUE_H}"
+BASE_NNUE_H="${BASE_NNUE_H:-}"
 TC="${TC:-8+0.08}"
 ELO0="${ELO0:-0}"
 ELO1="${ELO1:-5}"
@@ -50,12 +50,17 @@ for kv in ${TEST_OPTS:-}; do TEST_ARGS+=("option.$kv"); done
 BASE_ARGS=(option.UseNNUE=false)
 BASE_NAME="HCE"
 if [[ -n "$BASE_NET" ]]; then
+  fetch "$BASE_NET" "$OUT/base.nnue"
+  if [[ -z "$BASE_NNUE_H" ]]; then   # a size mismatch is reported as "network hidden size N but ..."
+    probe="$(printf 'nnue load %s\nquit\n' "$OUT/base.nnue" | "$OUT/joro" || true)"
+    BASE_NNUE_H="$(sed -n 's/.*network hidden size \([0-9][0-9]*\) but.*/\1/p' <<<"$probe" | head -n 1)"
+    BASE_NNUE_H="${BASE_NNUE_H:-$NNUE_H}"
+  fi
   if [[ "$BASE_NNUE_H" != "$NNUE_H" ]]; then
     echo "== baseline engine (hidden size $BASE_NNUE_H)"
     BASE_BIN="$OUT/joro_base"
     build "$BASE_NNUE_H" "$BASE_BIN"
   fi
-  fetch "$BASE_NET" "$OUT/base.nnue"
   printf 'nnue load %s\nquit\n' "$OUT/base.nnue" | "$BASE_BIN" | tee "$OUT/load_base.txt"
   grep -q "NNUE loaded" "$OUT/load_base.txt" || { echo "the baseline network cannot be loaded by this build (check base_nnue_h)"; exit 1; }
   BASE_ARGS=(option.EvalFile="$OUT/base.nnue" option.UseNNUE=true)
