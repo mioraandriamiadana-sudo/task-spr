@@ -27,7 +27,7 @@ on:
         description: "NNUE hidden size of the tested network"
         default: "128"
       base_nnue_h:
-        description: "NNUE hidden size of the baseline network. Empty = same as nnue_h"
+        description: "NNUE hidden size of the baseline network. Empty = detected automatically"
         default: ""
       tc:
         description: "Time control (seconds+increment), e.g. 8+0.08"
