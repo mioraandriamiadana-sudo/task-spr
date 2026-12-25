@@ -3,9 +3,10 @@
 #
 # Put this file at   .github/workflows/sprt.yml   and the script at   scripts/sprt.sh
 #
-# Both sides are the same binary built from `source`; only the UCI options differ:
+# Both sides are built from `source`; the UCI options differ:
 #   test side:  EvalFile = net,  UseNNUE true
 #   base side:  UseNNUE false (hand-crafted)   or   EvalFile = base_net
+# If base_nnue_h differs from nnue_h, a second binary is compiled for the base side.
 # The test stops by itself when the SPRT is decided (LLR reaches +-2.94 for alpha = beta = 0.05), or after `minutes`.
 # The result is written to the summary of the run (open the run, "Summary"), and the games are kept as an artifact.
 name: sprt
@@ -23,8 +24,11 @@ on:
         description: "Engine source file in the repository"
         default: "JOROv8.cpp"
       nnue_h:
-        description: "NNUE hidden size the engine is compiled with (must match the networks)"
+        description: "NNUE hidden size of the tested network"
         default: "128"
+      base_nnue_h:
+        description: "NNUE hidden size of the baseline network. Empty = same as nnue_h"
+        default: ""
       tc:
         description: "Time control (seconds+increment), e.g. 8+0.08"
         default: "8+0.08"
@@ -60,6 +64,7 @@ jobs:
           BASE_NET: ${{ inputs.base_net }}
           SRC: ${{ inputs.source }}
           NNUE_H: ${{ inputs.nnue_h }}
+          BASE_NNUE_H: ${{ inputs.base_nnue_h }}
           TC: ${{ inputs.tc }}
           ELO0: ${{ inputs.elo0 }}
           ELO1: ${{ inputs.elo1 }}
