@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # SPRT of a JORO network against the hand-crafted evaluation (or against another network), with fastchess.
-# Used by .github/workflows/sprt.yml, can also be run by hand. Both sides are the SAME binary, only the UCI options differ:
+# Used by .github/workflows/sprt.yml, can also be run by hand. Both sides are built from the same source; a second binary is built only if BASE_NNUE_H differs from NNUE_H:
 #   test side : EvalFile = NET , UseNNUE true
 #   base side : UseNNUE false  (hand-crafted evaluation)     or   EvalFile = BASE_NET , UseNNUE true
 # Settings (environment variables, defaults in brackets):
 #   NET [nets/net1.nnue] (path or URL)   BASE_NET [] (path or URL, empty = hand-crafted)   SRC [JOROv7.cpp]   NNUE_H [128]
+#   BASE_NNUE_H [] (hidden size of BASE_NET, empty = same as NNUE_H)
 #   TC [8+0.08]   ELO0 [0]   ELO1 [5]   MODEL [logistic]   MINUTES [330]   HASH [16]   CONCURRENCY [nproc]
 #   BOOK_URL [UHO_4060_v4.epd.zip of official-stockfish/books]   FASTCHESS_TAG [v1.8.3-alpha]   FASTCHESS_BIN [] (skip the build)
 #   OUT [sprt_out]   TIME_LIMIT [] (overrides MINUTES, e.g. 90s)   ROUNDS [100000]
@@ -15,6 +16,7 @@ NET="${NET:-nets/net1.nnue}"
 BASE_NET="${BASE_NET:-}"
 SRC="${SRC:-JOROv7.cpp}"
 NNUE_H="${NNUE_H:-128}"
+BASE_NNUE_H="${BASE_NNUE_H:-$NNUE_H}"
 TC="${TC:-8+0.08}"
 ELO0="${ELO0:-0}"
 ELO1="${ELO1:-5}"
@@ -35,7 +37,9 @@ fetch() {   # fetch SOURCE DEST : URL or file
 }
 
 echo "== engine ($SRC, hidden size $NNUE_H)"
-g++ -std=c++17 -O3 -march=native -pthread -DNNUE_H="$NNUE_H" -o "$OUT/joro" "$SRC"
+build() { g++ -std=c++17 -O3 -march=native -pthread -DNNUE_H="$1" -o "$2" "$SRC"; }   # build HIDDEN_SIZE OUTPUT
+build "$NNUE_H" "$OUT/joro"
+BASE_BIN="$OUT/joro"
 
 echo "== networks"
 fetch "$NET" "$OUT/test.nnue"
@@ -46,9 +50,14 @@ for kv in ${TEST_OPTS:-}; do TEST_ARGS+=("option.$kv"); done
 BASE_ARGS=(option.UseNNUE=false)
 BASE_NAME="HCE"
 if [[ -n "$BASE_NET" ]]; then
+  if [[ "$BASE_NNUE_H" != "$NNUE_H" ]]; then
+    echo "== baseline engine (hidden size $BASE_NNUE_H)"
+    BASE_BIN="$OUT/joro_base"
+    build "$BASE_NNUE_H" "$BASE_BIN"
+  fi
   fetch "$BASE_NET" "$OUT/base.nnue"
-  printf 'nnue load %s\nquit\n' "$OUT/base.nnue" | "$OUT/joro" | tee "$OUT/load_base.txt"
-  grep -q "NNUE loaded" "$OUT/load_base.txt" || { echo "the baseline network cannot be loaded by this build"; exit 1; }
+  printf 'nnue load %s\nquit\n' "$OUT/base.nnue" | "$BASE_BIN" | tee "$OUT/load_base.txt"
+  grep -q "NNUE loaded" "$OUT/load_base.txt" || { echo "the baseline network cannot be loaded by this build (check base_nnue_h)"; exit 1; }
   BASE_ARGS=(option.EvalFile="$OUT/base.nnue" option.UseNNUE=true)
   BASE_NAME="base-net"
 fi
@@ -73,7 +82,7 @@ echo "== match: NNUE vs $BASE_NAME, tc $TC, SPRT [$ELO0, $ELO1] ($MODEL), concur
 rc=0
 timeout -s INT "$LIMIT" "$FC" \
   -engine cmd="$OUT/joro" name=NNUE option.EvalFile="$OUT/test.nnue" option.UseNNUE=true ${TEST_ARGS[@]+"${TEST_ARGS[@]}"} \
-  -engine cmd="$OUT/joro" name="$BASE_NAME" "${BASE_ARGS[@]}" \
+  -engine cmd="$BASE_BIN" name="$BASE_NAME" "${BASE_ARGS[@]}" \
   -each proto=uci tc="$TC" option.Hash="$HASH" \
   -openings file="$BOOK" format=epd order=random \
   -draw movenumber=34 movecount=8 score=10 -resign movecount=3 score=600 \
