@@ -25,19 +25,34 @@ on:
         default: "8"
       source:
         description: "Engine source file in the repository"
-        default: "JOROv6.cpp"
+        default: "JOROv7.cpp"
       nnue_h:
         description: "NNUE hidden size the engine is compiled with (must match the network, if any)"
         default: "128"
       net:
-        description: "Network that plays the games and labels the positions: path in the repository (nets/net1.nnue) or URL. Empty = hand-crafted evaluation"
-        default: ""
+        description: "Network that plays the games and labels the positions: path in the repository or URL. Empty = hand-crafted evaluation (then set hce to 0)"
+        default: "nets/net3_kp.nnue"
+      book:
+        description: "Opening book (FEN file) for attacking openings; empty = no book"
+        default: "books/attack.epd"
+      bookpct:
+        description: "Percent of games that start from the book (the others start as before)"
+        default: "50"
+      exactpct:
+        description: "Percent of games that start from the exact middlegame positions of the book"
+        default: "10"
+      exactplies:
+        description: "First plies of those games that get the large node budget (0 = off)"
+        default: "8"
+      exactnodes:
+        description: "Nodes per move during those first plies"
+        default: "100000"
       seed_base:
         description: "Optional: first seed (shard i uses seed_base + i). Empty = run number * 1000 + 1"
         default: ""
       release_tag:
-        description: "GitHub release that receives the data files (created if missing). Use another tag for each iteration, e.g. data2"
-        default: "data"
+        description: "GitHub release that receives the data files (created if missing). Use another tag for each iteration, e.g. data4-nnue"
+        default: "data4-nnue"
 
 permissions:
   contents: write
@@ -83,6 +98,11 @@ jobs:
           SEED_BASE: ${{ inputs.seed_base }}
           SHARD: ${{ matrix.shard }}
           NET: ${{ inputs.net }}
+          BOOK: ${{ inputs.book }}
+          BOOKPCT: ${{ inputs.bookpct }}
+          EXACTPCT: ${{ inputs.exactpct }}
+          EXACTPLIES: ${{ inputs.exactplies }}
+          EXACTNODES: ${{ inputs.exactnodes }}
           PREFIX: jorodata_r${{ github.run_id }}
           OUT: out
         run: bash scripts/datagen_shard.sh
