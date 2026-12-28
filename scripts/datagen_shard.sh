@@ -7,7 +7,7 @@
 #   NET [] network that labels the positions AND plays the games (path or URL; empty = hand-crafted evaluation)
 #   HCE [0] percent of the hand-crafted evaluation mixed into the network's evaluation (0-100; needs NET and JOROv9)
 #   PREFIX [jorodata], OUT [out]
-#   BOOK [] opening file (one FEN per line), BOOKPCT [50] percent of games from it, BOOKPLY [4] random plies after it
+#   BOOK [] opening file (one FEN per line), BOOKPCT [50] percent of games from it, BOOKPLY [0] random plies after it
 #   EXACTPCT [10] percent of games from the book's ' exact' positions (middlegame tactics)
 #   EXACTPLIES [8] first plies of those games searched with EXACTNODES [100000] nodes (0 = off)
 set -euo pipefail
@@ -28,7 +28,7 @@ PREFIX="${PREFIX:-jorodata}"
 OUT="${OUT:-out}"
 BOOK="${BOOK:-}"
 BOOKPCT="${BOOKPCT:-50}"
-BOOKPLY="${BOOKPLY:-4}"
+BOOKPLY="${BOOKPLY:-0}"
 EXACTPCT="${EXACTPCT:-10}"
 EXACTPLIES="${EXACTPLIES:-8}"
 EXACTNODES="${EXACTNODES:-100000}"
