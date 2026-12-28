@@ -13,34 +13,34 @@ on:
     inputs:
       shards:
         description: "Number of parallel jobs (the free plan runs 20 at once)"
-        default: "4"
+        default: "6"
       minutes:
         description: "Minutes of self-play per job (max about 340; a job is cut at 6 hours)"
         default: "300"
       nodes:
-        description: "Nodes per move (fixed)"
-        default: "5000"
+        description: "Nodes per move (the engine never uses fewer than 100000)"
+        default: "100000"
       randply:
-        description: "Random opening plies"
+        description: "Random opening plies (games that do not start from the book)"
         default: "8"
       source:
         description: "Engine source file in the repository"
         default: "JOROv7.cpp"
       nnue_h:
         description: "NNUE hidden size the engine is compiled with (must match the network, if any)"
-        default: "128"
+        default: "256"
       net:
         description: "Network that plays the games and labels the positions: path in the repository or URL. Empty = hand-crafted evaluation (then set hce to 0)"
-        default: "nets/net3_kp.nnue"
+        default: "nets/net7.nnue"
       book:
         description: "Opening book (FEN file) for attacking openings; empty = no book"
         default: "books/attack.epd"
       bookpct:
-        description: "Percent of games that start from the book (the others start as before)"
-        default: "50"
+        description: "Percent of games that start from the book openings"
+        default: "30"
       exactpct:
         description: "Percent of games that start from the exact middlegame positions of the book"
-        default: "10"
+        default: "40"
       exactplies:
         description: "First plies of those games that get the large node budget (0 = off)"
         default: "8"
@@ -51,8 +51,8 @@ on:
         description: "Optional: first seed (shard i uses seed_base + i). Empty = run number * 1000 + 1"
         default: ""
       release_tag:
-        description: "GitHub release that receives the data files (created if missing). Use another tag for each iteration, e.g. data4-nnue"
-        default: "data4-nnue"
+        description: "GitHub release that receives the data files (created if missing). Use another tag for each iteration"
+        default: "data9"
 
 permissions:
   contents: write
