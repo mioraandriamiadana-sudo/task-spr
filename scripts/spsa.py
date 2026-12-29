@@ -61,7 +61,7 @@ def play(fen, engines, options):
     game = object()
     decided = drawn = 0
     last_sign = 0
-    while not b.is_game_over(claim_draw=True):
+    while not (b.is_game_over() or b.is_repetition(3) or b.is_fifty_moves()):
         i = 0 if b.turn else 1
         limit = chess.engine.Limit(white_clock=clock[0], black_clock=clock[1], white_inc=INC, black_inc=INC)
         t = time.perf_counter()
@@ -82,7 +82,7 @@ def play(fen, engines, options):
             return last_sign
         if drawn >= 12:
             return 0
-    return {"1-0": 1, "0-1": -1}.get(b.result(claim_draw=True), 0)
+    return {"1-0": 1, "0-1": -1}.get(b.result(), 0)
 
 lock = threading.Lock()
 stop = time.time() + a.minutes * 60
