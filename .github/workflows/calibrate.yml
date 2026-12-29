@@ -1,0 +1,72 @@
+# Strength of JORO against Stockfish with limited strength. Put at .github/workflows/calibrate.yml
+# (calibrate.py goes to scripts/calibrate.py). The table is shown in the summary of the run.
+name: calibrate
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        default: "JOROv7.cpp"
+      net:
+        default: "nets/net7.nnue"
+      nnue_h:
+        default: "256"
+      book:
+        default: "books/opening.epd"
+      levels:
+        description: "Stockfish UCI_Elo levels (JSON list, 1320 to 3190; 0 = full strength)"
+        default: "[2600, 2800, 3000, 3190, 0]"
+      games:
+        description: "Games per level"
+        default: "200"
+      tc:
+        description: "Time control, seconds+increment"
+        default: "10+0.1"
+
+jobs:
+  play:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      fail-fast: false
+      matrix:
+        level: ${{ fromJSON(inputs.levels) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup
+        env:
+          SRC: ${{ inputs.source }}
+          NNUE_H: ${{ inputs.nnue_h }}
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q stockfish
+          pip install chess
+          g++ -std=c++17 -O3 -march=native -pthread -DNNUE_H="$NNUE_H" -o joro "$SRC"
+      - name: Play
+        env:
+          NET: ${{ inputs.net }}
+          BOOK: ${{ inputs.book }}
+          LEVEL: ${{ matrix.level }}
+          GAMES: ${{ inputs.games }}
+          TC: ${{ inputs.tc }}
+        run: |
+          printf 'nnue load %s\nquit\n' "$NET" | ./joro | grep "NNUE loaded"
+          python3 -u scripts/calibrate.py play --engine ./joro --net "$NET" --book "$BOOK" --level "$LEVEL" --games "$GAMES" --tc "$TC"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result-${{ matrix.level }}
+          path: results/*.json
+
+  report:
+    needs: play
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: result-*
+          path: results
+      - run: |
+          pip install chess
+          python3 scripts/calibrate.py report | tee -a "$GITHUB_STEP_SUMMARY"
