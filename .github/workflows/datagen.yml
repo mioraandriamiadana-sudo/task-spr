@@ -18,8 +18,8 @@ on:
         description: "Minutes of self-play per job (max about 340; a job is cut at 6 hours)"
         default: "300"
       nodes:
-        description: "Nodes per move (the engine never uses fewer than 100000)"
-        default: "100000"
+        description: "Nodes per move (fixed)"
+        default: "8000"
       randply:
         description: "Random opening plies (games that do not start from the book)"
         default: "8"
@@ -40,7 +40,7 @@ on:
         default: "30"
       exactpct:
         description: "Percent of games that start from the exact middlegame positions of the book"
-        default: "40"
+        default: "12"
       exactplies:
         description: "First plies of those games that get the large node budget (0 = off)"
         default: "8"
@@ -52,7 +52,7 @@ on:
         default: ""
       release_tag:
         description: "GitHub release that receives the data files (created if missing). Use another tag for each iteration"
-        default: "data9"
+        default: "data10"
 
 permissions:
   contents: write
