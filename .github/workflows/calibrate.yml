@@ -55,7 +55,7 @@ jobs:
         if: always()
         with:
           name: result-${{ matrix.level }}
-          path: results/*.json
+          path: results/*
 
   report:
     needs: play
