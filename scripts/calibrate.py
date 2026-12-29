@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """JORO vs Stockfish limited with UCI_Elo. `play` runs one level, `report` combines the levels."""
 import argparse, concurrent.futures as cf, glob, json, math, os, random, threading, time
-import chess, chess.engine
+import chess, chess.engine, chess.pgn
 
 ap = argparse.ArgumentParser()
 ap.add_argument("mode", choices=["play", "report"])
@@ -76,21 +76,35 @@ def game(job):
     b = chess.Board(fen)
     clock = {True: BASE, False: BASE}
     token = object()
-    while not b.is_game_over(claim_draw=True) and b.ply() < 500:
+    scores = []
+
+    def finish(points, why):
+        g = chess.pgn.Game.from_board(b)
+        g.headers.update(White="JORO" if joro_white else "Stockfish", Black="Stockfish" if joro_white else "JORO",
+                         Event=f"level {a.level}", Termination=why,
+                         Result="1/2-1/2" if points == 0.5 else "1-0" if (points == 1) == joro_white else "0-1")
+        for node, text in zip(g.mainline(), scores):
+            node.comment = text
+        return points, str(g)
+
+    while not (b.is_game_over() or b.is_repetition(3) or b.is_fifty_moves()) and b.ply() < 500:
         side = b.turn
         e = joro if side == joro_white else sf
         limit = chess.engine.Limit(white_clock=clock[True], black_clock=clock[False], white_inc=INC, black_inc=INC)
         t = time.perf_counter()
-        r = e.play(b, limit, game=token)
+        r = e.play(b, limit, game=token, info=chess.engine.INFO_SCORE)
         clock[side] -= time.perf_counter() - t
         if clock[side] < -0.1 or r.move is None:
-            return 0 if side == joro_white else 1
+            return finish(0 if side == joro_white else 1, "time forfeit" if r.move else "no move")
         clock[side] += INC
+        s = r.info.get("score")
+        v = s.white().score(mate_score=10000) / 100 if s else None
+        scores.append(("JORO " if side == joro_white else "SF ") + (f"{v:+.2f}" if v is not None else ""))
         b.push(r.move)
-    result = b.result(claim_draw=True)
+    result = b.result()
     if result not in ("1-0", "0-1"):
-        return 0.5
-    return 1 if (result == "1-0") == joro_white else 0
+        return finish(0.5, "draw")
+    return finish(1 if (result == "1-0") == joro_white else 0, "mate")
 
 jobs = []
 for _ in range(a.games // 2):
@@ -99,7 +113,9 @@ for _ in range(a.games // 2):
 w = d = l = 0
 os.makedirs("results", exist_ok=True)
 with cf.ThreadPoolExecutor(a.concurrency) as pool:
-    for i, x in enumerate(pool.map(game, jobs), 1):
+    for i, (x, pgn) in enumerate(pool.map(game, jobs), 1):
+        if x != 1:          # keep every game JORO did not win
+            print(pgn + "\n", file=open(f"results/{a.level}.pgn", "a"))
         w, d, l = w + (x == 1), d + (x == 0.5), l + (x == 0)
         json.dump({"level": a.level, "w": w, "d": d, "l": l}, open(f"results/{a.level}.json", "w"))
         if i % 20 == 0 or i == len(jobs):
