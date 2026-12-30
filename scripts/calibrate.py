@@ -84,7 +84,10 @@ def game(job):
                          Event=f"level {a.level}", Termination=why,
                          Result="1/2-1/2" if points == 0.5 else "1-0" if (points == 1) == joro_white else "0-1")
         for node, text in zip(g.mainline(), scores):
-            node.comment = text
+            if hasattr(node, "comments"):     # newer python-chess keeps a list
+                node.comments = [text]
+            else:
+                node.comment = text
         return points, str(g)
 
     while not (b.is_game_over() or b.is_repetition(3) or b.is_fifty_moves()) and b.ply() < 500:
