@@ -38,6 +38,9 @@ on:
       bookpct:
         description: "Percent of games that start from the book openings"
         default: "30"
+      bookply:
+        description: "Random plies after a book opening (use 2 for the endgame book)"
+        default: "4"
       exactpct:
         description: "Percent of games that start from the exact middlegame positions of the book"
         default: "12"
@@ -100,6 +103,7 @@ jobs:
           NET: ${{ inputs.net }}
           BOOK: ${{ inputs.book }}
           BOOKPCT: ${{ inputs.bookpct }}
+          BOOKPLY: ${{ inputs.bookply }}
           EXACTPCT: ${{ inputs.exactpct }}
           EXACTPLIES: ${{ inputs.exactplies }}
           EXACTNODES: ${{ inputs.exactnodes }}
