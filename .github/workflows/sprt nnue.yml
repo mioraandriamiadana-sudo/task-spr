@@ -1,86 +1,68 @@
-# JORO - sharded SPRT with fastchess. Put this file at .github/workflows/sprt.yml, and sprt.sh and sprt_share.py in scripts/.
-# Every shard plays its own games; the shards add up their results and all stop when the TOTAL is decided.
-# The result is in the summary of the run (job "report"). The free plan runs 20 jobs at once.
+# JORO - SPRT of a network against the hand-crafted evaluation (or against another network), with fastchess.
+# Run it from the Actions tab: "sprt" -> "Run workflow".
+#
+# Put this file at   .github/workflows/sprt.yml   and the script at   scripts/sprt.sh
+#
+# Both sides are built from `source`; the UCI options differ:
+#   test side:  EvalFile = net,  UseNNUE true
+#   base side:  UseNNUE false (hand-crafted)   or   EvalFile = base_net
+# If base_nnue_h differs from nnue_h, a second binary is compiled for the base side.
+# The test stops by itself when the SPRT is decided (LLR reaches +-2.94 for alpha = beta = 0.05), or after `minutes`.
+# The result is written to the summary of the run (open the run, "Summary"), and the games are kept as an artifact.
 name: sprt
 
 on:
   workflow_dispatch:
     inputs:
-      shards:
-        description: "Number of parallel jobs"
-        default: "10"
-      source:
-        description: "NEW engine source file"
-        default: "JOROv7_endgame3.cpp"
-      base_source:
-        description: "BASE engine source file (empty = same as source)"
-        default: "JOROv7_endgame.cpp"
       net:
-        description: "Network of the NEW side (path or URL)"
-        default: "nets/net7.nnue"
+        description: "Network to test: a path in the repository (nets/net1.nnue) or a URL"
+        default: "nets/net1.nnue"
       base_net:
-        description: "Network of the BASE side. Empty = same as net when the sources differ, else hand-crafted"
+        description: "Baseline network (path or URL). Empty = hand-crafted evaluation"
         default: ""
+      source:
+        description: "Engine source file in the repository"
+        default: "JOROv8.cpp"
       nnue_h:
-        default: "256"
+        description: "NNUE hidden size of the tested network"
+        default: "128"
       base_nnue_h:
-        description: "Empty = same as nnue_h"
+        description: "NNUE hidden size of the baseline network. Empty = detected automatically"
         default: ""
       tc:
+        description: "Time control (seconds+increment), e.g. 8+0.08"
         default: "8+0.08"
       elo0:
+        description: "SPRT H0 (Elo, logistic)"
         default: "0"
       elo1:
+        description: "SPRT H1 (Elo, logistic)"
         default: "5"
       minutes:
-        description: "Maximum duration in minutes (a job is cut at 6 hours)"
+        description: "Maximum duration in minutes (the job is cut at 6 hours)"
         default: "330"
       hash:
+        description: "Hash MB per engine"
         default: "16"
       test_opts:
-        description: "Extra UCI options of the NEW side only"
+        description: "Extra UCI options of the test side only, e.g. RfpMargin=100 FutBase=110 (the result of an spsa run; needs JOROv8.cpp)"
         default: ""
 
 permissions:
-  contents: write
-
-env:
-  SPRT_TAG: sprt-${{ github.run_id }}-${{ github.run_attempt }}
+  contents: read
 
 jobs:
-  plan:
-    runs-on: ubuntu-latest
-    outputs:
-      matrix: ${{ steps.m.outputs.matrix }}
-    steps:
-      - id: m
-        env:
-          SHARDS: ${{ inputs.shards }}
-        run: echo "matrix=$(jq -cn --argjson n "$SHARDS" '[range(0; $n)]')" >> "$GITHUB_OUTPUT"
-      - name: Temporary release for the shared counts
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "$SPRT_TAG" --repo "$GITHUB_REPOSITORY" --prerelease --title "$SPRT_TAG" --notes "temporary, removed at the end of the run"
-
   sprt:
-    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 355
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
+
       - name: SPRT
         env:
-          GH_TOKEN: ${{ github.token }}
-          SHARD: ${{ matrix.shard }}
-          SHARDS: ${{ inputs.shards }}
-          SRC: ${{ inputs.source }}
-          BASE_SRC: ${{ inputs.base_source }}
           NET: ${{ inputs.net }}
           BASE_NET: ${{ inputs.base_net }}
+          SRC: ${{ inputs.source }}
           NNUE_H: ${{ inputs.nnue_h }}
           BASE_NNUE_H: ${{ inputs.base_nnue_h }}
           TC: ${{ inputs.tc }}
@@ -91,35 +73,14 @@ jobs:
           TEST_OPTS: ${{ inputs.test_opts }}
           OUT: sprt_out
         run: bash scripts/sprt.sh
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: shard-${{ matrix.shard }}
-          path: |
-            sprt_out/result.json
-            sprt_out/games.pgn
-            sprt_out/sprt.log
-          retention-days: 30
 
-  report:
-    needs: sprt
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - name: Keep the games and the log
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
         with:
-          pattern: shard-*
-          path: results
-      - name: Merge
-        env:
-          ELO0: ${{ inputs.elo0 }}
-          ELO1: ${{ inputs.elo1 }}
-        run: |
-          set -o pipefail
-          python3 scripts/sprt_share.py report --elo0 "$ELO0" --elo1 "$ELO1" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Remove the temporary release
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release delete "$SPRT_TAG" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          name: sprt-${{ github.run_id }}
+          path: |
+            sprt_out/games.pgn
+            sprt_out/sprt_clean.log
+            sprt_out/summary.md
+          retention-days: 30
